@@ -3,7 +3,44 @@ export interface ITerminalSelectionBufferRow {
   name: string
 }
 
+export interface ITerminalSwallowedDragResolution {
+  shouldWriteClipboard: boolean
+  text: string | null
+}
+
 export const terminalSelectionUtil = {
+  // Priority when a mouse-reporting pane swallowed a drag: a fresh OSC 52
+  // write, then a system-clipboard change the app made itself, and only then
+  // the xterm cell-grid replay (which carries TUI margin padding).
+  resolveSwallowedDragSelection(params: {
+    clipboardAfter: string
+    clipboardBefore: string | null
+    osc52Changed: boolean
+    osc52Text: string | null
+    replayedText?: string
+  }): ITerminalSwallowedDragResolution {
+    if (params.osc52Changed && params.osc52Text !== null && params.osc52Text !== '') {
+      return { shouldWriteClipboard: false, text: params.osc52Text }
+    }
+
+    if (
+      params.clipboardBefore !== null &&
+      params.clipboardAfter !== params.clipboardBefore &&
+      params.clipboardAfter !== ''
+    ) {
+      return { shouldWriteClipboard: false, text: params.clipboardAfter }
+    }
+
+    if (params.replayedText !== undefined && params.replayedText !== '') {
+      return {
+        shouldWriteClipboard: true,
+        text: terminalSelectionUtil.toClipboardText({ raw: params.replayedText }),
+      }
+    }
+
+    return { shouldWriteClipboard: false, text: null }
+  },
+
   toBufferRows(params: { stdout: string }): ITerminalSelectionBufferRow[] {
     return params.stdout
       .split('\n')

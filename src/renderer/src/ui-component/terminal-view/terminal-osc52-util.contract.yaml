@@ -1,0 +1,51 @@
+subject: terminalOsc52Util
+module: ./terminal-osc52-util.js
+subjectType: function
+methods:
+  toClipboardText:
+    terms:
+      # A standard system-clipboard target decodes an ASCII payload cleanly.
+      - params:
+          - data: c;Y2xlYW4gY29weQ==
+        result: clean copy
+      # An empty target defaults to the system clipboard.
+      - params:
+          - data: ;aGVsbG8gd29ybGQ=
+        result: hello world
+      # A combined clipboard+primary target still addresses the clipboard.
+      - params:
+          - data: cp;aGVsbG8gd29ybGQ=
+        result: hello world
+      # Multi-byte UTF-8 (accented Latin, Cyrillic, emoji) decodes without
+      # mojibake.
+      - params:
+          - data: c;aMOpbGxvIHfDtnJsZCAtINCf0YDQuNCy0LXRgiAtIPCfmoA=
+        result: "héllo wörld - Привет - 🚀"
+      # Line breaks and spaces inside the payload are stripped before decoding.
+      - params:
+          - data: "c;aGVsbG8g\n d29ybGQ="
+        result: hello world
+      # A primary-selection-only target never reaches the clipboard.
+      - params:
+          - data: p;aGVsbG8gd29ybGQ=
+        result: null
+      # A clipboard read query is a privacy leak, not a copy.
+      - params:
+          - data: c;?
+        result: null
+      # An empty payload is not a copy.
+      - params:
+          - data: c;
+        result: null
+      # A whitespace-only payload is not a copy either.
+      - params:
+          - data: "c;  "
+        result: null
+      # Without the target/payload separator there is nothing to parse.
+      - params:
+          - data: aGVsbG8gd29ybGQ=
+        result: null
+      # Invalid base64 is rejected instead of partially decoded.
+      - params:
+          - data: c;!!!
+        result: null

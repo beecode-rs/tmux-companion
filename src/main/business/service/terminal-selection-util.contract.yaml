@@ -2,6 +2,92 @@ subject: terminalSelectionUtil
 module: ./terminal-selection-util.js
 subjectType: function
 methods:
+  resolveSwallowedDragSelection:
+    terms:
+      # A fresh OSC 52 write wins over both a changed clipboard and the
+      # replayed selection, without rewriting the clipboard.
+      - params:
+          - clipboardAfter: app-written text
+            clipboardBefore: old clipboard
+            osc52Changed: true
+            osc52Text: osc52 text
+            replayedText: padded replay
+        result:
+          shouldWriteClipboard: false
+          text: osc52 text
+      # A system-clipboard change (no OSC 52) wins over the replayed text.
+      - params:
+          - clipboardAfter: clean local copy
+            clipboardBefore: old clipboard
+            osc52Changed: false
+            osc52Text: null
+            replayedText: padded replay
+        result:
+          shouldWriteClipboard: false
+          text: clean local copy
+      # No OSC 52 and an unchanged clipboard fall back to the replayed text
+      # with its trailing newline stripped, writing it to the clipboard.
+      - params:
+          - clipboardAfter: old clipboard
+            clipboardBefore: old clipboard
+            osc52Changed: false
+            osc52Text: null
+            replayedText: "replayed text\n"
+        result:
+          shouldWriteClipboard: true
+          text: replayed text
+      # A missing baseline skips the clipboard-diff heuristic but still honors
+      # an OSC 52 arrival.
+      - params:
+          - clipboardAfter: whatever
+            clipboardBefore: null
+            osc52Changed: true
+            osc52Text: osc52 text
+            replayedText: padded replay
+        result:
+          shouldWriteClipboard: false
+          text: osc52 text
+      # A missing baseline with no OSC 52 falls back to the replayed text.
+      - params:
+          - clipboardAfter: same clipboard
+            clipboardBefore: null
+            osc52Changed: false
+            osc52Text: null
+            replayedText: replayed text
+        result:
+          shouldWriteClipboard: true
+          text: replayed text
+      # An emptied clipboard does not suppress the replayed fallback.
+      - params:
+          - clipboardAfter: ''
+            clipboardBefore: old clipboard
+            osc52Changed: false
+            osc52Text: null
+            replayedText: replayed text
+        result:
+          shouldWriteClipboard: true
+          text: replayed text
+      # No OSC 52, no clipboard change and an empty replayed text: nothing to
+      # copy.
+      - params:
+          - clipboardAfter: old clipboard
+            clipboardBefore: old clipboard
+            osc52Changed: false
+            osc52Text: null
+            replayedText: ''
+        result:
+          shouldWriteClipboard: false
+          text: null
+      # An omitted replayed text behaves like an empty one.
+      - params:
+          - clipboardAfter: old clipboard
+            clipboardBefore: old clipboard
+            osc52Changed: false
+            osc52Text: null
+            replayedText: !undefined
+        result:
+          shouldWriteClipboard: false
+          text: null
   toBufferRows:
     terms:
       # tmux list-buffers -F '#{buffer_created}\t#{buffer_name}' lists the most

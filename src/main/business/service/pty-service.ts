@@ -54,13 +54,21 @@ export type IPtyExitCallback = (reason: IPtyExitReason) => void
 interface IPtyEntry {
   clientTty: string | null
   exitReason: IPtyExitReason | null
+  lastOsc52Text: string | null
+  osc52Seq: number
   pty: IPty
+  selectionBaseline: IPtySelectionBaseline | null
   startName: string
 }
 
 interface IPtyListenerSets {
   dataCallbacks: Set<IPtyDataCallback>
   exitCallbacks: Set<IPtyExitCallback>
+}
+
+interface IPtySelectionBaseline {
+  clipboardText: string
+  osc52Seq: number
 }
 
 export class PtyService {
@@ -81,6 +89,16 @@ export class PtyService {
     this._tmuxService = params.tmuxService
   }
 
+  beginSelection(params: { instanceId: string; mode: TerminalMode }): void {
+    const entry = this._ptys.get(this._toKey(params))
+
+    if (entry?.exitReason !== null) {
+      return
+    }
+
+    entry.selectionBaseline = { clipboardText: clipboard.readText(), osc52Seq: entry.osc52Seq }
+  }
+
   async copySelection(params: { instanceId: string; mode: TerminalMode; text?: string }): Promise<string | null> {
     if (params.mode !== 'tmux') {
       return null
@@ -91,6 +109,17 @@ export class PtyService {
 
       if (entry?.exitReason !== null) {
         return null
+      }
+
+      const baseline = entry.selectionBaseline
+      const osc52SeqBefore = baseline?.osc52Seq ?? entry.osc52Seq
+
+      entry.selectionBaseline = null
+
+      // An OSC 52 write that already arrived beat the drag itself: the pane
+      // app made the clean copy, so skip the tmux buffer poll entirely.
+      if (entry.osc52Seq > osc52SeqBefore && entry.lastOsc52Text !== null) {
+        return entry.lastOsc52Text
       }
 
       const clientTty = await this.getOrResolveClientTty({ instanceId: params.instanceId })
@@ -107,17 +136,10 @@ export class PtyService {
       const rawBufferText = await this._waitForRecentBufferText({ attempt: 1, instance, minCreatedEpochSeconds })
 
       // No recent tmux buffer means the pane swallowed the drag (mouse
-      // reporting); fall back to the selection the renderer replayed.
+      // reporting); keep whatever clean copy already won instead of clobbering
+      // it with the replayed cell grid.
       if (rawBufferText === null) {
-        if (params.text === undefined || params.text === '') {
-          return null
-        }
-
-        const replayedText = terminalSelectionUtil.toClipboardText({ raw: params.text })
-
-        clipboard.writeText(replayedText)
-
-        return replayedText
+        return this._resolveSwallowedDragSelection({ baseline, entry, osc52SeqBefore, replayedText: params.text })
       }
 
       const clipboardText = terminalSelectionUtil.toClipboardText({ raw: rawBufferText })
@@ -371,6 +393,20 @@ export class PtyService {
     entry.pty.write(params.data)
   }
 
+  writeClipboard(params: { instanceId: string; mode: TerminalMode; text: string }): string | null {
+    const entry = this._ptys.get(this._toKey(params))
+
+    if (entry?.exitReason !== null || params.text === '') {
+      return null
+    }
+
+    clipboard.writeText(params.text)
+    entry.lastOsc52Text = params.text
+    entry.osc52Seq += 1
+
+    return params.text
+  }
+
   protected async _createPty(params: { instanceId: string; mode: TerminalMode }): Promise<IPty> {
     const instance = this._toInstance({ instanceId: params.instanceId })
     const path = await this._loginPathUtil.resolve()
@@ -552,6 +588,27 @@ export class PtyService {
     }
   }
 
+  protected _resolveSwallowedDragSelection(params: {
+    baseline: IPtySelectionBaseline | null
+    entry: IPtyEntry
+    osc52SeqBefore: number
+    replayedText?: string
+  }): string | null {
+    const resolution = terminalSelectionUtil.resolveSwallowedDragSelection({
+      clipboardAfter: clipboard.readText(),
+      clipboardBefore: params.baseline?.clipboardText ?? null,
+      osc52Changed: params.entry.osc52Seq > params.osc52SeqBefore,
+      osc52Text: params.entry.lastOsc52Text,
+      replayedText: params.replayedText,
+    })
+
+    if (resolution.shouldWriteClipboard && resolution.text !== null) {
+      clipboard.writeText(resolution.text)
+    }
+
+    return resolution.text
+  }
+
   protected async _enableSessionMouseBestEffort(params: { instanceId: string; name: string }): Promise<void> {
     try {
       const instance = this._toInstance({ instanceId: params.instanceId })
@@ -672,7 +729,15 @@ export class PtyService {
       name: 'xterm-256color',
       rows: DEFAULT_ROWS,
     })
-    const entry: IPtyEntry = { clientTty: null, exitReason: null, pty, startName: params.startName }
+    const entry: IPtyEntry = {
+      clientTty: null,
+      exitReason: null,
+      lastOsc52Text: null,
+      osc52Seq: 0,
+      pty,
+      selectionBaseline: null,
+      startName: params.startName,
+    }
 
     pty.onData((data: string) => {
       this._dispatchData({ data, key, pty })

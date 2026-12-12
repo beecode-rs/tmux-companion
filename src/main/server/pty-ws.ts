@@ -11,7 +11,12 @@ import {
   type TerminalCursorKeys,
   type TerminalScrollDirection,
 } from '#src/shared/terminal-scroll-model'
-import { type ICopySelectionFrame, type ISelectionTextFrame } from '#src/shared/terminal-selection-model'
+import {
+  type ICopySelectionFrame,
+  type ISelectionStartFrame,
+  type ISelectionTextFrame,
+  type IWriteClipboardFrame,
+} from '#src/shared/terminal-selection-model'
 
 const PTY_EXIT_CLOSE_CODE = 4000
 
@@ -19,7 +24,14 @@ const PTY_UNKNOWN_INSTANCE_CLOSE_CODE = 4001
 
 const PTY_WS_PATH_PREFIX = '/pty/'
 
-const PTY_WS_CONTROL_FRAME_TYPES = ['copy-selection', 'get-scroll-state', 'resize', 'scroll']
+const PTY_WS_CONTROL_FRAME_TYPES = [
+  'copy-selection',
+  'get-scroll-state',
+  'resize',
+  'scroll',
+  'selection-start',
+  'write-clipboard',
+]
 
 interface IResizeFrame {
   cols: number
@@ -121,6 +133,30 @@ export class PtyWsServer {
         .catch(() => {
           return undefined
         })
+
+      return
+    }
+
+    const selectionStartFrame = this._toSelectionStartFrame({ text })
+
+    if (selectionStartFrame !== null) {
+      this._ptyService.beginSelection({ instanceId: params.instanceId, mode: params.mode })
+
+      return
+    }
+
+    const writeClipboardFrame = this._toWriteClipboardFrame({ text })
+
+    if (writeClipboardFrame !== null) {
+      const copiedText = this._ptyService.writeClipboard({
+        instanceId: params.instanceId,
+        mode: params.mode,
+        text: writeClipboardFrame.text,
+      })
+
+      if (copiedText !== null) {
+        this._sendSelectionText({ text: copiedText, ws: params.ws })
+      }
 
       return
     }
@@ -413,6 +449,26 @@ export class PtyWsServer {
     return { cursorKeys, direction, lines, type: 'scroll' }
   }
 
+  protected _toSelectionStartFrame(params: { text: string }): ISelectionStartFrame | null {
+    const parsed = this._toParsedJson({ text: params.text })
+
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return null
+    }
+
+    const keys = Object.keys(parsed).sort()
+
+    if (keys.length !== 1 || keys[0] !== 'type') {
+      return null
+    }
+
+    if ((parsed as Record<string, unknown>)['type'] !== 'selection-start') {
+      return null
+    }
+
+    return { type: 'selection-start' }
+  }
+
   protected _toText(params: { data: RawData }): string {
     if (Array.isArray(params.data)) {
       return params.data
@@ -427,5 +483,27 @@ export class PtyWsServer {
     }
 
     return params.data.toString()
+  }
+
+  protected _toWriteClipboardFrame(params: { text: string }): IWriteClipboardFrame | null {
+    const parsed = this._toParsedJson({ text: params.text })
+
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return null
+    }
+
+    const keys = Object.keys(parsed).sort()
+
+    if (keys.length !== 2 || keys[0] !== 'text' || keys[1] !== 'type') {
+      return null
+    }
+
+    const record = parsed as Record<string, unknown>
+
+    if (record['type'] !== 'write-clipboard' || typeof record['text'] !== 'string') {
+      return null
+    }
+
+    return { text: record['text'], type: 'write-clipboard' }
   }
 }

@@ -8,6 +8,7 @@ import { ApiClient } from '#src/renderer/src/business/service/api-client'
 import { type InstanceTerminalRequest, useInstances } from '#src/renderer/src/business/service/instances-store'
 import { terminalA11ySelectionUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-a11y-selection-util'
 import { terminalGlyphUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-glyph-util'
+import { terminalOsc52Util } from '#src/renderer/src/ui-component/terminal-view/terminal-osc52-util'
 import { TerminalScrollbar } from '#src/renderer/src/ui-component/terminal-view/terminal-scrollbar'
 import {
   type ISelectionReplayPoint,
@@ -249,6 +250,12 @@ const connectTerminalSession = (params: {
     })
 
     if (selectionTextFrame !== null) {
+      // A stale replayed xterm highlight would linger over the clean text the
+      // server just copied; clear it before mirroring.
+      if (params.session.terminal.hasSelection()) {
+        params.session.terminal.clearSelection()
+      }
+
       applyA11ySelectionMirror({ session: params.session, text: selectionTextFrame.text })
 
       return
@@ -433,6 +440,30 @@ const registerDecPrivateModeTracking = (params: { session: ITerminalSession }): 
   })
 }
 
+const registerOsc52Handler = (params: { session: ITerminalSession }): void => {
+  // OSC 52 is how full-screen TUI apps (opencode, including over SSH) push a
+  // clean selection to the clipboard: decode it here and let the main process
+  // own the clipboard write.
+  params.session.terminal.parser.registerOscHandler(52, (data: string) => {
+    const text = terminalOsc52Util.toClipboardText({ data })
+
+    if (text === null) {
+      return true
+    }
+
+    // Clearing a stale replayed highlight first lets xterm's synchronous
+    // onSelectionChange settle before the clean text lands in the mirror.
+    if (params.session.terminal.hasSelection()) {
+      params.session.terminal.clearSelection()
+    }
+
+    applyA11ySelectionMirror({ session: params.session, text })
+    sendWriteClipboardFrame({ session: params.session, text })
+
+    return true
+  })
+}
+
 const resetTerminalScrollState = (params: {
   onScrollStateChange: ITerminalScrollStateChangeHandler
   session: ITerminalSession
@@ -518,6 +549,20 @@ const sendScrollFrame = (params: {
   )
 }
 
+const sendSelectionStartFrame = (params: { session: ITerminalSession }): void => {
+  if (params.session.mode !== 'tmux' || !params.session.scrollState.isMouseReportingActive) {
+    return
+  }
+
+  const webSocket = params.session.webSocket
+
+  if (webSocket?.readyState !== WebSocket.OPEN) {
+    return
+  }
+
+  webSocket.send(JSON.stringify({ type: 'selection-start' }))
+}
+
 const sendTextInput = (params: { data: string; session: ITerminalSession }): void => {
   const webSocket = params.session.webSocket
 
@@ -527,6 +572,16 @@ const sendTextInput = (params: { data: string; session: ITerminalSession }): voi
 
   webSocket.send(params.data)
   queueScrollStatePollAfterInput({ session: params.session })
+}
+
+const sendWriteClipboardFrame = (params: { session: ITerminalSession; text: string }): void => {
+  const webSocket = params.session.webSocket
+
+  if (webSocket?.readyState !== WebSocket.OPEN) {
+    return
+  }
+
+  webSocket.send(JSON.stringify({ text: params.text, type: 'write-clipboard' }))
 }
 
 const stopScrollStatePoll = (params: { session: ITerminalSession }): void => {
@@ -733,6 +788,7 @@ const toTerminalSession = (params: {
   terminal.loadAddon(new WebLinksAddon())
   terminal.loadAddon(fitAddon)
   registerDecPrivateModeTracking({ session })
+  registerOsc52Handler({ session })
   terminal.attachCustomWheelEventHandler((event: WheelEvent) => {
     return isWheelLeftToTerminal({ event, session })
   })
@@ -955,6 +1011,9 @@ export const TerminalView = (props: {
         return
       }
 
+      // Snapshot the clipboard before the drag so copySelection can tell an
+      // app-made clean copy from the replayed cell grid.
+      sendSelectionStartFrame({ session })
       clearA11ySelectionMirror({ session })
 
       // Plain presses bypass the (mouse-mode-disabled) selection service, so
