@@ -185,17 +185,73 @@ body {
   white-space: nowrap;
 }
 
-.sidebar-attached-dot {
-  border: 1px solid #44444a;
+.sidebar-session-dot {
   border-radius: 50%;
   flex: none;
-  height: 6px;
-  width: 6px;
+  height: 16px;
+  position: relative;
+  width: 16px;
 }
 
-.sidebar-attached-dot.is-attached {
+.sidebar-session-dot::before,
+.sidebar-session-dot::after {
+  border-radius: 50%;
+  content: '';
+  position: absolute;
+}
+
+.sidebar-session-dot::before {
+  background-color: #44444a;
+  inset: 0;
+  mask: radial-gradient(circle closest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+}
+
+.sidebar-session-dot::after {
+  inset: 4px;
+}
+
+.sidebar-session-dot.is-fill-open::after {
   background-color: #5fbf87;
-  border-color: #5fbf87;
+}
+
+.sidebar-session-dot.is-fill-active::after {
+  background-color: #8fc5f0;
+}
+
+.sidebar-session-dot.is-fill-finished::after {
+  background-color: #e5cf6e;
+}
+
+.sidebar-session-dot.is-fill-working::after {
+  background-color: #8fc5f0;
+}
+
+.sidebar-session-dot.is-fill-working.is-blink-on::after {
+  background-color: #e4f3fd;
+}
+
+.sidebar-session-dot.is-ring-app::before {
+  background-color: #5fbf87;
+}
+
+.sidebar-session-dot.is-ring-external::before {
+  background-color: #e9a04a;
+}
+
+.sidebar-session-dot.is-ring-both::before {
+  background: conic-gradient(from 45deg, #5fbf87 0deg 180deg, #e9a04a 180deg 360deg);
+}
+
+.sidebar-session-dot.is-bell-active::after {
+  background-color: #e9a04a;
+}
+
+.sidebar-session-dot.is-bell-active.is-blink-on {
+  box-shadow: 0 0 6px 2px rgba(233, 160, 74, 0.7);
+}
+
+.sidebar-session-dot.is-bell-active.is-blink-on::after {
+  background-color: #ffc27a;
 }
 
 .sidebar-session-kebab {

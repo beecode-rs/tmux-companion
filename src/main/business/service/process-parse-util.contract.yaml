@@ -1,0 +1,27 @@
+subject: processParseUtil
+module: ./process-parse-util.js
+subjectType: function
+methods:
+  parseParentPids:
+    terms:
+      # ps -A -o ppid= prints one indented parent pid per process.
+      - params:
+          - stdout: "    0\n    1\n  776\n  931\n"
+        result:
+          - 1
+          - 776
+          - 931
+      # Empty output: no processes.
+      - params:
+          - stdout: ''
+        result: []
+      # A header line or a trailing newline is not a pid and is skipped.
+      - params:
+          - stdout: "  PPID\n   42\n\n"
+        result:
+          - 42
+      # A value that is not a number never becomes a pid.
+      - params:
+          - stdout: "abc\n  7\n"
+        result:
+          - 7

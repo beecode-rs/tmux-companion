@@ -107,11 +107,8 @@ export class ApiClient {
     return this._requestJson({ method: 'GET', path: '/api/instances' })
   }
 
-  listSessions(params: { instanceId: string }): Promise<IListSessionsResponse> {
-    return this._requestJson({
-      method: 'GET',
-      path: this._toSessionsPath({ instanceId: params.instanceId }),
-    })
+  listSessions(params: { instanceId: string; openSessionName?: string }): Promise<IListSessionsResponse> {
+    return this._requestJson({ method: 'GET', path: this._toSessionsPath(params) })
   }
 
   listTerminals(): Promise<ITerminalListResult> {
@@ -228,10 +225,15 @@ export class ApiClient {
     return `/api/instances/${encodedInstanceId}/sessions/${encodedName}`
   }
 
-  protected _toSessionsPath(params: { instanceId: string }): string {
+  protected _toSessionsPath(params: { instanceId: string; openSessionName?: string }): string {
     const encodedInstanceId = encodeURIComponent(params.instanceId)
+    const path = `/api/instances/${encodedInstanceId}/sessions`
 
-    return `/api/instances/${encodedInstanceId}/sessions`
+    if (params.openSessionName === undefined) {
+      return path
+    }
+
+    return `${path}?open=${encodeURIComponent(params.openSessionName)}`
   }
 
   protected _toUrl(params: { path: string }): string {

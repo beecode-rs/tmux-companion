@@ -6,6 +6,8 @@ import {
   type ITmuxClientRow,
   type ITmuxPaneScrollState,
   type ITmuxSessionRow,
+  type ITmuxSnapshotRows,
+  type ITmuxSnapshotTags,
   tmuxParseUtil,
 } from '#src/main/business/service/tmux-parse-util'
 import { type IExecutor, executorFactory } from '#src/main/exec/executor'
@@ -14,6 +16,14 @@ import { type IInstance } from '#src/shared/instance-model'
 import { type ISessionInfo } from '#src/shared/session-model'
 import { sessionNamingUtil } from '#src/shared/session-naming-util'
 import { type TerminalScrollDirection } from '#src/shared/terminal-scroll-model'
+
+const CLIENT_ROW_FORMAT = '#{client_tty}\t#{client_session}\t#{client_activity}'
+
+const PANE_ROW_FORMAT = '#{session_name}\t#{window_activity}\t#{window_bell_flag}\t#{pane_pid}\t#{pane_dead}'
+
+const SESSION_ROW_FORMAT = '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_last_attached}'
+
+const SNAPSHOT_TAGS: ITmuxSnapshotTags = { client: 'C', pane: 'P', session: 'S' }
 
 export class TmuxService {
   async cloneSession(params: { instance: IInstance; sourceName: string; targetName: string }): Promise<string> {
@@ -106,15 +116,9 @@ export class TmuxService {
   }
 
   async listClients(params: { instance: IInstance }): Promise<ITmuxClientRow[]> {
-    const result = await this._toExecutor(params.instance).run([
-      'list-clients',
-      '-F',
-      '#{client_tty}\t#{client_session}\t#{client_activity}',
-    ])
+    const snapshotRows = await this._listSnapshotRows({ instance: params.instance })
 
-    this._assertListSuccess({ isClientList: true, result })
-
-    return tmuxParseUtil.parseClientOutput({ stderr: result.stderr, stdout: result.stdout })
+    return snapshotRows.clientRows
   }
 
   async listRawSessionNames(params: { instance: IInstance }): Promise<string[]> {
@@ -125,12 +129,15 @@ export class TmuxService {
     })
   }
 
-  async listSessions(params: { activeSessionName?: string | null; instance: IInstance }): Promise<ISessionInfo[]> {
-    const rows = await this._listSessionRows({ instance: params.instance })
+  async listSessions(params: { clientTty?: string | null; instance: IInstance }): Promise<ISessionInfo[]> {
+    const { clientTty, instance } = params
+    const snapshotRows = await this._listSnapshotRows({ instance })
 
     return tmuxParseUtil.toSessionInfos({
-      activeSessionName: params.activeSessionName ?? null,
-      rows,
+      clientRows: snapshotRows.clientRows,
+      clientTty: clientTty ?? null,
+      paneRows: snapshotRows.paneRows,
+      rows: snapshotRows.sessionRows,
     })
   }
 
@@ -237,12 +244,8 @@ export class TmuxService {
     this._assertSuccess({ result })
   }
 
-  protected _assertListSuccess(params: { isClientList: boolean; result: IExecFileResult }): void {
-    if (params.isClientList) {
-      if (tmuxParseUtil.isAbsentClientOutput({ stderr: params.result.stderr })) {
-        return
-      }
-    } else if (tmuxParseUtil.isAbsentSessionOutput({ stderr: params.result.stderr })) {
+  protected _assertSnapshotSuccess(params: { result: IExecFileResult }): void {
+    if (tmuxParseUtil.isAbsentSnapshotOutput({ stderr: params.result.stderr, stdout: params.result.stdout })) {
       return
     }
 
@@ -276,15 +279,31 @@ export class TmuxService {
   }
 
   protected async _listSessionRows(params: { instance: IInstance }): Promise<ITmuxSessionRow[]> {
-    const result = await this._toExecutor(params.instance).run([
+    const snapshotRows = await this._listSnapshotRows({ instance: params.instance })
+
+    return snapshotRows.sessionRows
+  }
+
+  protected async _listSnapshotRows(params: { instance: IInstance }): Promise<ITmuxSnapshotRows> {
+    const { instance } = params
+    const result = await this._toExecutor(instance).run([
       'list-sessions',
       '-F',
-      '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_last_attached}',
+      this._toTaggedFormat({ format: SESSION_ROW_FORMAT, tag: SNAPSHOT_TAGS.session }),
+      ';',
+      'list-panes',
+      '-a',
+      '-F',
+      this._toTaggedFormat({ format: PANE_ROW_FORMAT, tag: SNAPSHOT_TAGS.pane }),
+      ';',
+      'list-clients',
+      '-F',
+      this._toTaggedFormat({ format: CLIENT_ROW_FORMAT, tag: SNAPSHOT_TAGS.client }),
     ])
 
-    this._assertListSuccess({ isClientList: false, result })
+    this._assertSnapshotSuccess({ result })
 
-    return tmuxParseUtil.parseSessionOutput({ stderr: result.stderr, stdout: result.stdout })
+    return tmuxParseUtil.parseSnapshotOutput({ stdout: result.stdout, tags: SNAPSHOT_TAGS })
   }
 
   protected async _toName(params: { instance: IInstance; name?: string }): Promise<string> {
@@ -341,5 +360,9 @@ export class TmuxService {
     }
 
     return ['new-session', '-d', '-s', params.name, '-c', params.startPath]
+  }
+
+  protected _toTaggedFormat(params: { format: string; tag: string }): string {
+    return `${params.tag}\t${params.format}`
   }
 }

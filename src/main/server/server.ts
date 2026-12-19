@@ -10,6 +10,7 @@ import { type GhosttyThemeService } from '#src/main/business/service/ghostty-the
 import { type InstanceService } from '#src/main/business/service/instance-service'
 import { type LocalNetworkPermissionService } from '#src/main/business/service/local-network-permission-service'
 import { type PtyService } from '#src/main/business/service/pty-service'
+import { type SessionStatusService } from '#src/main/business/service/session-status-service'
 import { type SshConnectionService } from '#src/main/business/service/ssh-connection-service'
 import { type TerminalDetectService } from '#src/main/business/service/terminal-detect-service'
 import { type TerminalLaunchService } from '#src/main/business/service/terminal-launch-service'
@@ -73,7 +74,12 @@ interface IUpdateSettingsBody {
   hotkeyAccelerator?: unknown
   hotkeyEnabled?: unknown
   launchTemplates?: unknown
+  sessionBellPulseMs?: unknown
+  sessionIdleMs?: unknown
+  sessionWorkingMs?: unknown
 }
+
+type SessionDurationSetting = 'sessionBellPulseMs' | 'sessionIdleMs' | 'sessionWorkingMs'
 
 const LISTEN_HOST = '127.0.0.1'
 
@@ -100,6 +106,8 @@ export class ApiServer {
 
   protected readonly _ptyService: PtyService
 
+  protected readonly _sessionStatusService: SessionStatusService
+
   protected readonly _settingsRepo: SettingsRepo
 
   protected readonly _sshConnectionService: SshConnectionService
@@ -121,6 +129,7 @@ export class ApiServer {
     instanceService: InstanceService
     localNetworkPermissionService: LocalNetworkPermissionService
     ptyService: PtyService
+    sessionStatusService: SessionStatusService
     settingsRepo: SettingsRepo
     sshConnectionService: SshConnectionService
     terminalDetectService: TerminalDetectService
@@ -136,6 +145,7 @@ export class ApiServer {
     this._instanceService = params.instanceService
     this._localNetworkPermissionService = params.localNetworkPermissionService
     this._ptyService = params.ptyService
+    this._sessionStatusService = params.sessionStatusService
     this._settingsRepo = params.settingsRepo
     this._sshConnectionService = params.sshConnectionService
     this._terminalDetectService = params.terminalDetectService
@@ -241,6 +251,7 @@ export class ApiServer {
     await this._instanceService.deleteInstance({ id, killSessions })
     this._controlModeService.stop({ instanceId: instance.id })
     this._ptyService.destroy({ instanceId: instance.id })
+    this._sessionStatusService.removeInstance({ instanceId: instance.id })
     params.res.sendStatus(204)
   }
 
@@ -304,8 +315,12 @@ export class ApiServer {
 
   protected async _handleListSessions(params: { req: Request; res: Response }): Promise<void> {
     const instance = this._toInstance({ id: this._toRouteParam({ key: 'id', req: params.req }) })
-    const activeSessionName = await this._toClientSessionName({ instance })
-    const sessions = await this._tmuxService.listSessions({ activeSessionName, instance })
+    const clientTty = await this._ptyService.getOrResolveClientTty({ instanceId: instance.id })
+    const sessions = await this._sessionStatusService.listSessions({
+      clientTty,
+      instance,
+      openSessionName: this._toOpenSessionName({ req: params.req }),
+    })
 
     params.res.json({ events: this._toEventsMode({ instanceId: instance.id }), sessions })
   }
@@ -685,6 +700,16 @@ export class ApiServer {
     return params.error.name
   }
 
+  protected _toOpenSessionName(params: { req: Request }): string | undefined {
+    const openSessionName = params.req.query['open']
+
+    if (typeof openSessionName !== 'string' || openSessionName === '') {
+      return undefined
+    }
+
+    return openSessionName
+  }
+
   protected _toPort(params: { address: AddressInfo | string | null }): number {
     if (typeof params.address === 'object' && params.address !== null) {
       return params.address.port
@@ -725,6 +750,21 @@ export class ApiServer {
     return { [params.field]: params.value }
   }
 
+  protected _toDurationMsUpdate(params: {
+    field: SessionDurationSetting
+    value: unknown
+  }): Partial<IAppSettings> | null {
+    if (params.value === undefined) {
+      return null
+    }
+
+    if (typeof params.value !== 'number' || !Number.isInteger(params.value) || params.value <= 0) {
+      throw new Error(`Settings field '${params.field}' must be a positive integer`)
+    }
+
+    return { [params.field]: params.value }
+  }
+
   protected _toHotkeyAcceleratorUpdate(params: { value: unknown }): Partial<IAppSettings> | null {
     if (params.value === undefined) {
       return null
@@ -756,6 +796,9 @@ export class ApiServer {
       this._toBooleanSettingUpdate({ field: 'hotkeyEnabled', value: params.update.hotkeyEnabled }),
       this._toHotkeyAcceleratorUpdate({ value: params.update.hotkeyAccelerator }),
       this._toLaunchTemplatesUpdate({ value: params.update.launchTemplates }),
+      this._toDurationMsUpdate({ field: 'sessionBellPulseMs', value: params.update.sessionBellPulseMs }),
+      this._toDurationMsUpdate({ field: 'sessionIdleMs', value: params.update.sessionIdleMs }),
+      this._toDurationMsUpdate({ field: 'sessionWorkingMs', value: params.update.sessionWorkingMs }),
     ].filter((update): update is Partial<IAppSettings> => {
       return update !== null
     })

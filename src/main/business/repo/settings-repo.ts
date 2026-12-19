@@ -17,6 +17,9 @@ export class SettingsRepo {
     hotkeyEnabled: true,
     launchTemplates: {},
     selectedTerminal: null,
+    sessionBellPulseMs: 15 * 1000,
+    sessionIdleMs: 5 * 60 * 1000,
+    sessionWorkingMs: 60 * 1000,
   }
 
   protected readonly _store: Store<ISettingsStoreContent>

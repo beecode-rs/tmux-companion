@@ -10,11 +10,12 @@ import {
 
 import { ApiClient } from '#src/renderer/src/business/service/api-client'
 import { type ISessionsSnapshot, useInstances } from '#src/renderer/src/business/service/instances-store'
+import { SessionStatusDot } from '#src/renderer/src/ui-component/app-shell/session-status-dot'
 import { CloneSessionDialog } from '#src/renderer/src/ui-component/clone-session-dialog/clone-session-dialog'
 import { Icon } from '#src/renderer/src/ui-component/icon/icon'
 import { errorMessageUtil } from '#src/renderer/src/util/error-message-util'
 import { type IInstance, type InstanceType } from '#src/shared/instance-model'
-import { type ISessionInfo } from '#src/shared/session-model'
+import { type ISessionStatus } from '#src/shared/session-model'
 import { sessionNamingUtil } from '#src/shared/session-naming-util'
 import { type TerminalMode } from '#src/shared/terminal-mode-model'
 
@@ -44,14 +45,6 @@ interface ISidebarMenuState {
   leftPx: number
   sessionName: string | null
   topPx: number
-}
-
-const resolveAttachedDotClassName = (params: { isAttached: boolean }): string => {
-  if (params.isAttached) {
-    return 'sidebar-attached-dot is-attached'
-  }
-
-  return 'sidebar-attached-dot'
 }
 
 const resolveChevron = (params: { isCollapsed: boolean }): string => {
@@ -231,7 +224,10 @@ const resolveCreateError = (params: { value: string }): string | null => {
   return sessionNamingUtil.validateSessionName(params.value)
 }
 
-const resolveRenameError = (params: { renameState: ISessionRenameState; sessions: ISessionInfo[] }): string | null => {
+const resolveRenameError = (params: {
+  renameState: ISessionRenameState
+  sessions: ISessionStatus[]
+}): string | null => {
   const validationError = sessionNamingUtil.validateSessionName(params.renameState.value)
 
   if (validationError !== null) {
@@ -265,7 +261,7 @@ const isSessionRowActive = (params: {
   instanceId: string
   mode: TerminalMode
   selectedInstanceId: string | null
-  session: ISessionInfo
+  session: ISessionStatus
 }): boolean => {
   if (params.mode !== 'tmux') {
     return false
@@ -497,7 +493,7 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
     })
   }
 
-  const handleOpenClone = (params: { instanceId: string; session: ISessionInfo }): void => {
+  const handleOpenClone = (params: { instanceId: string; session: ISessionStatus }): void => {
     const snapshot = snapshotsByInstanceId[params.instanceId]
     const names = (snapshot?.sessions ?? []).map((session) => {
       return session.name
@@ -515,7 +511,7 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
     handleSwitchSession({ instanceId: params.instanceId, name: params.name })
   }
 
-  const handleOpenRename = (params: { instanceId: string; session: ISessionInfo }): void => {
+  const handleOpenRename = (params: { instanceId: string; session: ISessionStatus }): void => {
     setRenameState({
       instanceId: params.instanceId,
       name: params.session.name,
@@ -633,7 +629,7 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
     return <div className="sidebar-error">{actionError}</div>
   }
 
-  const renderSessionRow = (params: { instance: IInstance; session: ISessionInfo }): ReactElement => {
+  const renderSessionRow = (params: { instance: IInstance; session: ISessionStatus }): ReactElement => {
     const isRenaming =
       renameState !== null && renameState.instanceId === params.instance.id && renameState.name === params.session.name
 
@@ -660,18 +656,15 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
       )
     }
 
+    const isRowActive = isSessionRowActive({
+      instanceId: params.instance.id,
+      mode: terminalMode,
+      selectedInstanceId,
+      session: params.session,
+    })
+
     return (
-      <div
-        className={resolveSessionRowClassName({
-          isActive: isSessionRowActive({
-            instanceId: params.instance.id,
-            mode: terminalMode,
-            selectedInstanceId,
-            session: params.session,
-          }),
-        })}
-        key={params.session.name}
-      >
+      <div className={resolveSessionRowClassName({ isActive: isRowActive })} key={params.session.name}>
         <button
           className="sidebar-session-main"
           onClick={() => {
@@ -682,7 +675,7 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
           }}
           type="button"
         >
-          <span className={resolveAttachedDotClassName({ isAttached: params.session.attached })} />
+          <SessionStatusDot hasOpenSession={isRowActive} session={params.session} />
           <span className="sidebar-session-name">{params.session.name}</span>
         </button>
         <button
@@ -925,7 +918,7 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
     )
   }
 
-  const renderSessionMenuItems = (params: { instanceId: string; session: ISessionInfo }): ReactElement => {
+  const renderSessionMenuItems = (params: { instanceId: string; session: ISessionStatus }): ReactElement => {
     return (
       <>
         {renderMenuItem({

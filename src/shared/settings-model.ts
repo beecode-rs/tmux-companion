@@ -5,6 +5,9 @@ export interface IAppSettings {
   hotkeyEnabled: boolean
   launchTemplates: Record<string, string>
   selectedTerminal: string | null
+  sessionBellPulseMs: number
+  sessionIdleMs: number
+  sessionWorkingMs: number
 }
 
 export interface IWindowState {

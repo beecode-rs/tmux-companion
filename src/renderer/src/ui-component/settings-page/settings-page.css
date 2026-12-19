@@ -60,6 +60,15 @@
   outline: none;
 }
 
+.settings-page-input--number {
+  width: 96px;
+}
+
+.settings-page-duration-row {
+  display: flex;
+  gap: 16px;
+}
+
 .settings-page-template-row {
   align-items: center;
   display: flex;

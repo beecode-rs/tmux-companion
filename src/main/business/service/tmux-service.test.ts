@@ -1,5 +1,6 @@
-// Supplements: new-session start-path resolution, which needs the executor
-// boundary faked (real executors spawn tmux/ssh subprocesses).
+// Supplements: new-session start-path resolution and the one-invocation
+// session snapshot, which need the executor boundary faked (real executors
+// spawn tmux/ssh subprocesses).
 import { beforeEach, expect, test, vi } from 'vitest'
 
 import { TmuxService } from '#src/main/business/service/tmux-service'
@@ -8,6 +9,34 @@ import { type IExecFileResult } from '#src/main/util/exec-file-util'
 import { type IInstance } from '#src/shared/instance-model'
 
 const LOCAL_INSTANCE: IInstance = { id: 'i1', label: 'Local', type: 'local' }
+
+const SNAPSHOT_ARGS = [
+  'list-sessions',
+  '-F',
+  'S\t#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_last_attached}',
+  ';',
+  'list-panes',
+  '-a',
+  '-F',
+  'P\t#{session_name}\t#{window_activity}\t#{window_bell_flag}\t#{pane_pid}\t#{pane_dead}',
+  ';',
+  'list-clients',
+  '-F',
+  'C\t#{client_tty}\t#{client_session}\t#{client_activity}',
+]
+
+const SNAPSHOT_STDOUT = [
+  'S\ts01\t2\t1\t1700000002',
+  'S\ts02\t1\t0\t1700000000',
+  'P\ts01\t1700000002\t0\t4101\t0',
+  'P\ts01\t1700000050\t1\t4102\t1',
+  'C\t/dev/ttys001\ts01\t1700000099',
+  'C\t/dev/ttys002\ts02\t1700000050',
+].join('\n')
+
+const toFailedResult = (params: { code: number; stderr: string }): IExecFileResult => {
+  return { code: params.code, stderr: params.stderr, stdout: '' }
+}
 
 const toSuccessResult = (): IExecFileResult => {
   return { code: 0, stderr: '', stdout: '' }
@@ -19,6 +48,8 @@ class FakeExecutor implements IExecutor {
   readHomePathCalls = 0
 
   homePath: string | Error = '/Users/test'
+
+  resultsByCommand: Record<string, IExecFileResult> = {}
 
   async readHomePath(): Promise<string> {
     this.readHomePathCalls += 1
@@ -33,7 +64,13 @@ class FakeExecutor implements IExecutor {
   async run(args: string[]): Promise<IExecFileResult> {
     this.runCalls.push(args)
 
-    return toSuccessResult()
+    return this.resultsByCommand[args[0] ?? ''] ?? toSuccessResult()
+  }
+
+  async runCommand(args: string[]): Promise<IExecFileResult> {
+    this.runCalls.push(args)
+
+    return this.resultsByCommand[args[0] ?? ''] ?? toSuccessResult()
   }
 }
 
@@ -53,8 +90,96 @@ const toNewSessionArgs = (executor: FakeExecutor): string[] => {
   return args
 }
 
+const toSnapshotExecutor = (params: { result: IExecFileResult }): FakeExecutor => {
+  const executor = new FakeExecutor()
+  executor.resultsByCommand['list-sessions'] = params.result
+
+  return executor
+}
+
 beforeEach(() => {
   vi.restoreAllMocks()
+})
+
+test('listSessions reads sessions, windows and clients in one tmux invocation', async () => {
+  const executor = toSnapshotExecutor({ result: { code: 0, stderr: '', stdout: `${SNAPSHOT_STDOUT}\n` } })
+  const { service } = toHarness({ executor })
+
+  const sessions = await service.listSessions({ clientTty: '/dev/ttys001', instance: LOCAL_INSTANCE })
+
+  expect(executor.runCalls).toEqual([SNAPSHOT_ARGS])
+  expect(sessions).toEqual([
+    {
+      active: true,
+      hasBell: true,
+      isAttachedByApp: true,
+      isAttachedElsewhere: false,
+      lastOutputAtMs: 1700000050000,
+      name: 's01',
+      panePids: [4101],
+      windows: 2,
+    },
+    {
+      active: false,
+      hasBell: false,
+      isAttachedByApp: false,
+      isAttachedElsewhere: true,
+      lastOutputAtMs: 0,
+      name: 's02',
+      panePids: [],
+      windows: 1,
+    },
+  ])
+})
+
+test('listClients returns the client rows of the same invocation', async () => {
+  const executor = toSnapshotExecutor({ result: { code: 0, stderr: '', stdout: `${SNAPSHOT_STDOUT}\n` } })
+  const { service } = toHarness({ executor })
+
+  const clients = await service.listClients({ instance: LOCAL_INSTANCE })
+
+  expect(executor.runCalls).toEqual([SNAPSHOT_ARGS])
+  expect(clients).toEqual([
+    { activity: 1700000099, session: 's01', tty: '/dev/ttys001' },
+    { activity: 1700000050, session: 's02', tty: '/dev/ttys002' },
+  ])
+})
+
+test('listSessions returns no sessions when no tmux server is running', async () => {
+  const executor = toSnapshotExecutor({
+    result: toFailedResult({ code: 1, stderr: 'no server running on /tmp/tmux-501/default' }),
+  })
+  const { service } = toHarness({ executor })
+
+  expect(await service.listSessions({ instance: LOCAL_INSTANCE })).toEqual([])
+})
+
+test('listSessions returns no sessions on a live server that has none left', async () => {
+  const executor = toSnapshotExecutor({ result: toFailedResult({ code: 1, stderr: 'no current target' }) })
+  const { service } = toHarness({ executor })
+
+  expect(await service.listSessions({ instance: LOCAL_INSTANCE })).toEqual([])
+})
+
+test('listSessions surfaces an ssh failure instead of an empty list', async () => {
+  const executor = toSnapshotExecutor({
+    result: toFailedResult({ code: 255, stderr: 'ssh: connect to host box.io port 22: Connection refused' }),
+  })
+  const { service } = toHarness({ executor })
+
+  await expect(service.listSessions({ instance: LOCAL_INSTANCE })).rejects.toThrow(
+    'ssh: connect to host box.io port 22: Connection refused',
+  )
+})
+
+test('createSession picks the next free name from the snapshot session rows', async () => {
+  const executor = toSnapshotExecutor({ result: { code: 0, stderr: '', stdout: `${SNAPSHOT_STDOUT}\n` } })
+  const { service } = toHarness({ executor })
+
+  const name = await service.createSession({ instance: LOCAL_INSTANCE })
+
+  expect(name).toBe('s03')
+  expect(executor.runCalls).toEqual([SNAPSHOT_ARGS, ['new-session', '-d', '-s', 's03', '-c', '/Users/test']])
 })
 
 test('createSession starts a new session in the login user home directory', async () => {

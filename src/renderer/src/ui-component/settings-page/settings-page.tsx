@@ -21,6 +21,12 @@ const APP_TITLE = appTitleUtil.resolve({ isDev: import.meta.env.DEV })
 
 const HOTKEY_DEFAULT_HINT = 'default: Ctrl/Cmd+Alt+T'
 
+const MS_PER_MINUTE = 60 * 1000
+
+const MS_PER_SECOND = 1000
+
+type SettingsDurationField = 'sessionBellPulseMs' | 'sessionIdleMs' | 'sessionWorkingMs'
+
 const resolveVersionStatusText = (params: { isUpdateAvailable: boolean; latestVersion: string }): string => {
   if (params.isUpdateAvailable) {
     return `New version v${params.latestVersion} available`
@@ -43,6 +49,10 @@ const toTemplateEntries = (params: {
   }
 
   return [...otherEntries, [params.terminalId, params.value]]
+}
+
+const toUnitValueFromMs = (params: { ms: number; unitMs: number }): string => {
+  return String(params.ms / params.unitMs)
 }
 
 export const SettingsPage = (props: ISettingsPageProps): ReactElement => {
@@ -159,6 +169,16 @@ export const SettingsPage = (props: ISettingsPageProps): ReactElement => {
     )
 
     updateSettings({ launchTemplates })
+  }
+
+  const handleDurationChange = (params: { field: SettingsDurationField; unitMs: number; value: string }): void => {
+    const units = Number.parseInt(params.value, 10)
+
+    if (!Number.isInteger(units) || units <= 0) {
+      return
+    }
+
+    updateSettings({ [params.field]: units * params.unitMs })
   }
 
   const renderError = (): ReactElement | null => {
@@ -330,6 +350,51 @@ export const SettingsPage = (props: ISettingsPageProps): ReactElement => {
           <input checked={draftSettings.ghosttyThemeImport} onChange={handleToggleGhosttyThemeImport} type="checkbox" />
           <span>Import theme from the Ghostty config</span>
         </label>
+      </section>
+      <section className="settings-page-section">
+        <h2 className="settings-page-section-title">Session status dots</h2>
+        <div className="settings-page-hint">
+          A session pulses while it printed something within the working pulse time and stays light blue until the idle
+          timeout. The bell pulse starts when a session rings the bell.
+        </div>
+        <div className="settings-page-duration-row">
+          <label className="settings-page-field">
+            <span className="settings-page-field-label">Bell pulse (seconds)</span>
+            <input
+              className="settings-page-input settings-page-input--number"
+              min={1}
+              onChange={(event) => {
+                handleDurationChange({ field: 'sessionBellPulseMs', unitMs: MS_PER_SECOND, value: event.target.value })
+              }}
+              type="number"
+              value={toUnitValueFromMs({ ms: draftSettings.sessionBellPulseMs, unitMs: MS_PER_SECOND })}
+            />
+          </label>
+          <label className="settings-page-field">
+            <span className="settings-page-field-label">Idle after (minutes)</span>
+            <input
+              className="settings-page-input settings-page-input--number"
+              min={1}
+              onChange={(event) => {
+                handleDurationChange({ field: 'sessionIdleMs', unitMs: MS_PER_MINUTE, value: event.target.value })
+              }}
+              type="number"
+              value={toUnitValueFromMs({ ms: draftSettings.sessionIdleMs, unitMs: MS_PER_MINUTE })}
+            />
+          </label>
+          <label className="settings-page-field">
+            <span className="settings-page-field-label">Working pulse (seconds)</span>
+            <input
+              className="settings-page-input settings-page-input--number"
+              min={1}
+              onChange={(event) => {
+                handleDurationChange({ field: 'sessionWorkingMs', unitMs: MS_PER_SECOND, value: event.target.value })
+              }}
+              type="number"
+              value={toUnitValueFromMs({ ms: draftSettings.sessionWorkingMs, unitMs: MS_PER_SECOND })}
+            />
+          </label>
+        </div>
       </section>
       {window.tmuxCompanion.platform === 'darwin' && <LocalNetworkPermissionSection />}
       <section className="settings-page-section">

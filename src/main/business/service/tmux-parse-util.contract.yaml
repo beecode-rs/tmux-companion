@@ -2,82 +2,151 @@ subject: tmuxParseUtil
 module: ./tmux-parse-util.js
 subjectType: function
 methods:
-  parseSessionOutput:
+  parseSnapshotOutput:
     terms:
-      # Tab lines parse in stdout order; names may contain dashes.
+      # One tmux invocation lists sessions, panes and clients; each line is
+      # tagged by its section and parsed in stdout order.
       - params:
-          - stderr: ''
-            stdout: "s01-a3f9c2\t2\t1\t1700000002\nmy-work-a3f9c2\t5\t0\t1700000000\n"
+          - stdout: "S\ts01-a3f9c2\t2\t1\t1700000002\nS\tmy-work-a3f9c2\t5\t0\t1700000000\nP\ts01-a3f9c2\t1700000002\t0\t4101\t0\nP\ts01-a3f9c2\t1700000090\t1\t4102\t1\nC\t/dev/ttys001\ts01-a3f9c2\t1700000099\n"
+            tags:
+              client: C
+              pane: P
+              session: S
         result:
-          - attachedCount: 1
-            lastAttached: 1700000002
-            name: s01-a3f9c2
-            windows: 2
-          - attachedCount: 0
-            lastAttached: 1700000000
-            name: my-work-a3f9c2
-            windows: 5
-      # No tmux server yet: empty list, not an error.
+          clientRows:
+            - activity: 1700000099
+              session: s01-a3f9c2
+              tty: /dev/ttys001
+          paneRows:
+            - activity: 1700000002
+              hasBell: false
+              isDead: false
+              pid: 4101
+              sessionName: s01-a3f9c2
+            - activity: 1700000090
+              hasBell: true
+              isDead: true
+              pid: 4102
+              sessionName: s01-a3f9c2
+          sessionRows:
+            - attachedCount: 1
+              lastAttached: 1700000002
+              name: s01-a3f9c2
+              windows: 2
+            - attachedCount: 0
+              lastAttached: 1700000000
+              name: my-work-a3f9c2
+              windows: 5
+      # Empty output: every section is empty.
       - params:
-          - stderr: no server running on /tmp/tmux-501/default
-            stdout: ''
-        result: []
-      # 'no sessions' stderr is also an empty list.
-      - params:
-          - stderr: no sessions
-            stdout: ''
-        result: []
-      # Empty output with no stderr: empty list.
-      - params:
-          - stderr: ''
-            stdout: ''
-        result: []
+          - stdout: ''
+            tags:
+              client: C
+              pane: P
+              session: S
+        result:
+          clientRows: []
+          paneRows: []
+          sessionRows: []
       # Lines with the wrong field count are skipped silently.
       - params:
-          - stderr: ''
-            stdout: "bad-line\t1\t2\ns01-a3f9c2\t1\t0\t7\n"
+          - stdout: "S\tbad-line\t1\t2\nS\ts01-a3f9c2\t1\t0\t7\nP\ts01-a3f9c2\t9\t0\t4101\nP\ts01-a3f9c2\t9\t0\t4101\t0\nC\t/dev/ttys001\ts01-a3f9c2\n"
+            tags:
+              client: C
+              pane: P
+              session: S
         result:
-          - attachedCount: 0
-            lastAttached: 7
-            name: s01-a3f9c2
-            windows: 1
-      # Never-attached sessions emit an EMPTY session_last_attached field
-      # (verified against real tmux); it parses as 0 so the row survives.
-      - params:
-          - stderr: ''
-            stdout: "new-sess-a3f9c2\t1\t0\t\n"
-        result:
-          - attachedCount: 0
-            lastAttached: 0
-            name: new-sess-a3f9c2
-            windows: 1
-  parseClientOutput:
-    terms:
-      # Client rows carry tty, session name and activity timestamp.
-      - params:
-          - stderr: ''
-            stdout: "/dev/ttys001\ts01-a3f9c2\t1700000099\n/dev/ttys002\twork\t1700000050\n"
-        result:
-          - activity: 1700000099
-            session: s01-a3f9c2
-            tty: /dev/ttys001
-          - activity: 1700000050
-            session: work
-            tty: /dev/ttys002
-      # No attached clients: empty list, not an error.
-      - params:
-          - stderr: no clients
-            stdout: ''
-        result: []
+          clientRows: []
+          paneRows:
+            - activity: 9
+              hasBell: false
+              isDead: false
+              pid: 4101
+              sessionName: s01-a3f9c2
+          sessionRows:
+            - attachedCount: 0
+              lastAttached: 7
+              name: s01-a3f9c2
+              windows: 1
       # Control-mode clients carry an empty tty and can never be switch-client
       # targets; rows without a tty are skipped.
       - params:
-          - stderr: ''
-            stdout: "/dev/ttys001\ts01-a3f9c2\t1700000099\n\ts01-a3f9c2\t1700000100\n"
+          - stdout: "C\t\ts01-a3f9c2\t1700000100\nC\t/dev/ttys001\ts01-a3f9c2\t1700000099\n"
+            tags:
+              client: C
+              pane: P
+              session: S
         result:
-          - activity: 1700000099
-            session: s01-a3f9c2
-            tty: /dev/ttys001
+          clientRows:
+            - activity: 1700000099
+              session: s01-a3f9c2
+              tty: /dev/ttys001
+          paneRows: []
+          sessionRows: []
+      # Never-attached sessions emit an EMPTY session_last_attached field
+      # (verified against real tmux); it parses as 0 so the row survives.
+      - params:
+          - stdout: "S\tnew-sess-a3f9c2\t1\t0\t\n"
+            tags:
+              client: C
+              pane: P
+              session: S
+        result:
+          clientRows: []
+          paneRows: []
+          sessionRows:
+            - attachedCount: 0
+              lastAttached: 0
+              name: new-sess-a3f9c2
+              windows: 1
+      # A line with an unknown tag belongs to no section.
+      - params:
+          - stdout: "X\t/dev/ttys001\ts01-a3f9c2\t1700000099\n"
+            tags:
+              client: C
+              pane: P
+              session: S
+        result:
+          clientRows: []
+          paneRows: []
+          sessionRows: []
+  isAbsentSnapshotOutput:
+    terms:
+      # Nothing listed and the server is gone (stale socket): absent, not an error.
+      - params:
+          - stderr: no server running on /tmp/tmux-501/default
+            stdout: ''
+        result: true
+      # 'no sessions' and 'no clients' are absent lists as well.
+      - params:
+          - stderr: no sessions
+            stdout: ''
+        result: true
+      - params:
+          - stderr: no clients
+            stdout: ''
+        result: true
+      # A live server with zero sessions rejects list-panes and list-clients
+      # with 'no current target' (verified against real tmux): nothing to list.
+      - params:
+          - stderr: no current target
+            stdout: ''
+        result: true
+      # An ssh failure on the way to the remote tmux is a real error.
+      - params:
+          - stderr: 'ssh: connect to host host port 22: Connection refused'
+            stdout: ''
+        result: false
+      # A non-zero exit with no recognizable reason is a real error.
+      - params:
+          - stderr: ''
+            stdout: ''
+        result: false
+      # Rows were listed: a real result whatever stderr says.
+      - params:
+          - stderr: no clients
+            stdout: "S\ts01-a3f9c2\t1\t0\t7\n"
+        result: false
   parsePaneScrollState:
     terms:
       # display-message -p of alternate_on, pane_in_mode, scroll_position,
@@ -120,10 +189,13 @@ methods:
         result: null
   toSessionInfos:
     terms:
-      # Every row on the machine is listed, sorted by name asc; the most
-      # recent row is the active one.
+      # Every row on the machine is listed, sorted by name asc. Without a
+      # client the most recent row is the active one.
       - params:
-          - rows:
+          - clientRows: []
+            clientTty: null
+            paneRows: []
+            rows:
               - attachedCount: 1
                 lastAttached: 10
                 name: s01-a3f9c2
@@ -142,24 +214,43 @@ methods:
                 windows: 1
         result:
           - active: false
-            attached: true
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: s01-a3f9c2
+            panePids: []
             windows: 2
           - active: true
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: s02-a3f9c2
+            panePids: []
             windows: 1
           - active: false
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: session-01-a3f9c2
+            panePids: []
             windows: 1
           - active: false
-            attached: true
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: work
+            panePids: []
             windows: 4
       # Never-attached rows tie at 0: name-ascending order, no active row.
       - params:
-          - rows:
+          - clientRows: []
+            clientTty: null
+            paneRows: []
+            rows:
               - attachedCount: 0
                 lastAttached: 0
                 name: b-a3f9c2
@@ -170,19 +261,35 @@ methods:
                 windows: 1
         result:
           - active: false
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: a-a3f9c2
+            panePids: []
             windows: 1
           - active: false
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: b-a3f9c2
+            panePids: []
             windows: 1
       # The embedded client's CURRENT session (from list-clients) wins over the
       # last_attached heuristic: s02 is most recent but the client sits on s01,
-      # so only s01 is active. Covers the same-second last_attached tie where the
-      # heuristic would highlight the wrong row after a switch.
+      # so only s01 is active and attached by the app; the foreign client on
+      # s02 marks that session attached elsewhere.
       - params:
-          - activeSessionName: s01-a3f9c2
+          - clientRows:
+              - activity: 100
+                session: s01-a3f9c2
+                tty: /dev/ttys001
+              - activity: 300
+                session: s02-a3f9c2
+                tty: /dev/ttys002
+            clientTty: /dev/ttys001
+            paneRows: []
             rows:
               - attachedCount: 1
                 lastAttached: 10
@@ -198,47 +305,166 @@ methods:
                 windows: 4
         result:
           - active: true
-            attached: true
+            hasBell: false
+            isAttachedByApp: true
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: s01-a3f9c2
+            panePids: []
             windows: 2
           - active: false
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: true
+            lastOutputAtMs: 0
             name: s02-a3f9c2
+            panePids: []
             windows: 1
           - active: false
-            attached: true
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: work
+            panePids: []
             windows: 4
       # The client's current session is honored even when it is a foreign
       # session: the client sits on 'work', so 'work' is active.
       - params:
-          - activeSessionName: work
+          - clientRows:
+              - activity: 100
+                session: work
+                tty: /dev/ttys001
+            clientTty: /dev/ttys001
+            paneRows: []
             rows:
               - attachedCount: 1
                 lastAttached: 10
                 name: s01-a3f9c2
                 windows: 2
-              - attachedCount: 0
-                lastAttached: 30
-                name: s02-a3f9c2
-                windows: 1
               - attachedCount: 1
                 lastAttached: 25
                 name: work
                 windows: 4
         result:
           - active: false
-            attached: true
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
             name: s01-a3f9c2
+            panePids: []
+            windows: 2
+          - active: true
+            hasBell: false
+            isAttachedByApp: true
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
+            name: work
+            panePids: []
+            windows: 4
+      # This app and another terminal on the same session: attached by both.
+      - params:
+          - clientRows:
+              - activity: 100
+                session: s01-a3f9c2
+                tty: /dev/ttys001
+              - activity: 200
+                session: s01-a3f9c2
+                tty: /dev/ttys002
+              - activity: 300
+                session: s02-a3f9c2
+                tty: /dev/ttys003
+            clientTty: /dev/ttys001
+            paneRows: []
+            rows:
+              - attachedCount: 2
+                lastAttached: 10
+                name: s01-a3f9c2
+                windows: 1
+              - attachedCount: 1
+                lastAttached: 20
+                name: s02-a3f9c2
+                windows: 1
+        result:
+          - active: true
+            hasBell: false
+            isAttachedByApp: true
+            isAttachedElsewhere: true
+            lastOutputAtMs: 0
+            name: s01-a3f9c2
+            panePids: []
+            windows: 1
+          - active: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: true
+            lastOutputAtMs: 0
+            name: s02-a3f9c2
+            panePids: []
+            windows: 1
+      # Pane facts roll up per session: any bell in the session, the latest
+      # output time of its windows in ms, and the pids of its live panes.
+      - params:
+          - clientRows: []
+            clientTty: null
+            paneRows:
+              - activity: 1700000040
+                hasBell: false
+                isDead: false
+                pid: 4101
+                sessionName: s01-a3f9c2
+              - activity: 1700000050
+                hasBell: true
+                isDead: false
+                pid: 4102
+                sessionName: s01-a3f9c2
+              - activity: 1700000050
+                hasBell: true
+                isDead: true
+                pid: 4199
+                sessionName: s01-a3f9c2
+              - activity: 1700000020
+                hasBell: false
+                isDead: false
+                pid: 4201
+                sessionName: s02-a3f9c2
+            rows:
+              - attachedCount: 0
+                lastAttached: 0
+                name: s01-a3f9c2
+                windows: 2
+              - attachedCount: 0
+                lastAttached: 0
+                name: s02-a3f9c2
+                windows: 1
+        result:
+          - active: false
+            hasBell: true
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 1700000050000
+            name: s01-a3f9c2
+            panePids:
+              - 4101
+              - 4102
             windows: 2
           - active: false
-            attached: false
+            hasBell: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 1700000020000
             name: s02-a3f9c2
+            panePids:
+              - 4201
             windows: 1
-          - active: true
-            attached: true
-            name: work
-            windows: 4
+      # An empty session list is an empty result.
+      - params:
+          - clientRows: []
+            clientTty: null
+            paneRows: []
+            rows: []
+        result: []
   toClientSessionName:
     terms:
       # The session of the client identified by tty, among rows for other clients.

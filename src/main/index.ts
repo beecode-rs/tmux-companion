@@ -8,7 +8,9 @@ import { GhosttyThemeService } from '#src/main/business/service/ghostty-theme-se
 import { HotkeyService } from '#src/main/business/service/hotkey-service'
 import { InstanceService } from '#src/main/business/service/instance-service'
 import { LocalNetworkPermissionService } from '#src/main/business/service/local-network-permission-service'
+import { ProcessService } from '#src/main/business/service/process-service'
 import { PtyService } from '#src/main/business/service/pty-service'
+import { SessionStatusService } from '#src/main/business/service/session-status-service'
 import { SshConnectionService } from '#src/main/business/service/ssh-connection-service'
 import { TerminalDetectService } from '#src/main/business/service/terminal-detect-service'
 import { TerminalLaunchService } from '#src/main/business/service/terminal-launch-service'
@@ -246,6 +248,8 @@ const bootstrapApp = async (): Promise<void> => {
   const terminalDetectService = new TerminalDetectService({ settingsRepo })
   const terminalLaunchService = new TerminalLaunchService({ settingsRepo, terminalDetectService })
   const ptyService = new PtyService({ settingsRepo, tmuxService })
+  const processService = new ProcessService()
+  const sessionStatusService = new SessionStatusService({ processService, settingsRepo, tmuxService })
   const updateService = new UpdateService()
   const localNetworkPermissionService = new LocalNetworkPermissionService()
   const deepLinkService = new DeepLinkService({
@@ -279,6 +283,7 @@ const bootstrapApp = async (): Promise<void> => {
     instanceService,
     localNetworkPermissionService,
     ptyService,
+    sessionStatusService,
     settingsRepo,
     sshConnectionService,
     terminalDetectService,

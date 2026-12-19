@@ -11,4 +11,8 @@ export class LocalExecutor implements IExecutor {
   run(args: string[]): Promise<IExecFileResult> {
     return new ExecFileUtil().toResult({ args, file: 'tmux' })
   }
+
+  runCommand(args: string[]): Promise<IExecFileResult> {
+    return new ExecFileUtil().toResult({ args: args.slice(1), file: args[0] ?? '' })
+  }
 }

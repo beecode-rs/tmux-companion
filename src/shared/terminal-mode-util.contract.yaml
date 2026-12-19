@@ -14,8 +14,12 @@ methods:
           - mode: tmux
             sessions:
               - active: true
-                attached: false
+                hasBell: false
+                isAttachedByApp: false
+                isAttachedElsewhere: false
+                lastOutputAtMs: 0
                 name: s01
+                panePids: []
                 windows: 1
         result: null
       # Machine mode never falls back.

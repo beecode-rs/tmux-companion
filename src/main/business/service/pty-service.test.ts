@@ -80,7 +80,18 @@ class FakeTmuxService {
   }
 
   async listSessions(): Promise<ISessionInfo[]> {
-    return [{ active: false, attached: true, name: START_SESSION_NAME, windows: 1 }]
+    return [
+      {
+        active: false,
+        hasBell: false,
+        isAttachedByApp: true,
+        isAttachedElsewhere: false,
+        lastOutputAtMs: 0,
+        name: START_SESSION_NAME,
+        panePids: [],
+        windows: 1,
+      },
+    ]
   }
 
   async readBufferText(params: { name: string }): Promise<string> {

@@ -1,5 +1,5 @@
 import { type IInstance, type IInstanceSshConfig } from '#src/shared/instance-model'
-import { type ISessionInfo } from '#src/shared/session-model'
+import { type ISessionStatus } from '#src/shared/session-model'
 
 export interface ITerminalInfo {
   id: string
@@ -58,13 +58,16 @@ export interface IUpdateSettingsRequest {
   hotkeyAccelerator?: string
   hotkeyEnabled?: boolean
   launchTemplates?: Record<string, string>
+  sessionBellPulseMs?: number
+  sessionIdleMs?: number
+  sessionWorkingMs?: number
 }
 
 export type SessionEventsMode = 'control' | 'poll'
 
 export interface IListSessionsResponse {
   events: SessionEventsMode
-  sessions: ISessionInfo[]
+  sessions: ISessionStatus[]
 }
 
 export interface ICreateSessionRequest {

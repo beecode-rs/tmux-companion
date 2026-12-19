@@ -3,20 +3,18 @@ import { useSyncExternalStore } from 'react'
 import { ApiClient } from '#src/renderer/src/business/service/api-client'
 import { type SessionEventsMode } from '#src/shared/api-model'
 import { type IInstance } from '#src/shared/instance-model'
-import { type ISessionInfo } from '#src/shared/session-model'
+import { type ISessionStatus } from '#src/shared/session-model'
 import { type IAppSettings } from '#src/shared/settings-model'
 import { type TerminalMode } from '#src/shared/terminal-mode-model'
 import { terminalModeUtil } from '#src/shared/terminal-mode-util'
 
 const INSTANCES_POLL_INTERVAL_MS = 2000
 
-const SESSIONS_POLL_CONTROL_INTERVAL_MS = 10000
-
 const SESSIONS_POLL_INTERVAL_MS = 2000
 
 export interface ISessionsSnapshot {
   events: SessionEventsMode
-  sessions: ISessionInfo[]
+  sessions: ISessionStatus[]
 }
 
 export type InstanceTerminalRequest = 'disconnect' | 'dispose'
@@ -102,7 +100,10 @@ class InstancesStore {
     this._lastSessionsRefreshAtMsByInstanceId.set(params.instanceId, Date.now())
 
     try {
-      const response = await new ApiClient().listSessions({ instanceId: params.instanceId })
+      const response = await new ApiClient().listSessions({
+        instanceId: params.instanceId,
+        openSessionName: this._toOpenSessionName({ instanceId: params.instanceId }),
+      })
       const snapshot: ISessionsSnapshot = { events: response.events, sessions: response.sessions }
 
       this._setSnapshot({ instanceId: params.instanceId, snapshot })
@@ -218,8 +219,22 @@ class InstancesStore {
       return
     }
 
+    const previousIds = this._expandedInstanceIds
+
     this._expandedInstanceIds = nextIds
     this._rebuildPolledInstanceIds()
+
+    if (previousIds === null) {
+      return
+    }
+
+    nextIds
+      .filter((instanceId) => {
+        return !previousIds.includes(instanceId)
+      })
+      .forEach((instanceId) => {
+        void this.refresh({ instanceId })
+      })
   }
 
   readonly setInstanceConnected = (params: { instanceId: string; isConnected: boolean }): void => {
@@ -276,7 +291,7 @@ class InstancesStore {
     const dueInstanceIds = [...this._polledInstanceIds].filter((instanceId) => {
       const lastRefreshedAtMs = this._lastSessionsRefreshAtMsByInstanceId.get(instanceId) ?? 0
 
-      return nowMs - lastRefreshedAtMs >= this._toSessionsPollIntervalMs({ instanceId })
+      return nowMs - lastRefreshedAtMs >= SESSIONS_POLL_INTERVAL_MS
     })
 
     void Promise.all(
@@ -287,14 +302,11 @@ class InstancesStore {
   }
 
   protected _rebuildPolledInstanceIds(): void {
-    const baseIds = this._expandedInstanceIds ?? this._state.instances.map((instance) => instance.id)
-    const polledInstanceIds = new Set(baseIds)
-
-    if (this._state.selectedInstanceId !== null) {
-      polledInstanceIds.add(this._state.selectedInstanceId)
-    }
-
-    this._polledInstanceIds = polledInstanceIds
+    this._polledInstanceIds = new Set(
+      this._state.instances.map((instance) => {
+        return instance.id
+      }),
+    )
   }
 
   protected _setSnapshot(params: { instanceId: string; snapshot: ISessionsSnapshot }): void {
@@ -395,6 +407,20 @@ class InstancesStore {
     )
   }
 
+  protected _toOpenSessionName(params: { instanceId: string }): string | undefined {
+    const isOpenInstance = this._state.selectedInstanceId === params.instanceId && this._state.terminalMode === 'tmux'
+
+    if (!isOpenInstance) {
+      return undefined
+    }
+
+    const openSession = (this._state.snapshotsByInstanceId[params.instanceId]?.sessions ?? []).find((session) => {
+      return session.active
+    })
+
+    return openSession?.name
+  }
+
   protected _toResolvedSelectedInstanceId(params: { instances: IInstance[] }): string | null {
     const instanceIds = params.instances.map((instance) => instance.id)
 
@@ -409,16 +435,6 @@ class InstancesStore {
     }
 
     return instanceIds[0] ?? null
-  }
-
-  protected _toSessionsPollIntervalMs(params: { instanceId: string }): number {
-    const eventsMode = this._state.snapshotsByInstanceId[params.instanceId]?.events
-
-    if (eventsMode === 'control') {
-      return SESSIONS_POLL_CONTROL_INTERVAL_MS
-    }
-
-    return SESSIONS_POLL_INTERVAL_MS
   }
 }
 
