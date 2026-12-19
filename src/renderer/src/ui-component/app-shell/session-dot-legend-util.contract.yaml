@@ -1,0 +1,125 @@
+subject: sessionDotLegendUtil
+module: ./session-dot-legend-util.js
+subjectType: function
+methods:
+  toGroups:
+    terms:
+      # The ring group is fixed. The dot group names the timeouts from the
+      # settings; its samples show the blinking states in their bright phase.
+      - params:
+          - settings:
+              confirmBeforeKill: false
+              ghosttyThemeImport: false
+              hotkeyAccelerator: CommandOrControl+Alt+T
+              hotkeyEnabled: true
+              launchTemplates: {}
+              selectedTerminal: null
+              sessionBellPulseMs: 20000
+              sessionIdleMs: 120000
+              sessionWorkingMs: 90000
+        result:
+          - items:
+              - className: sidebar-session-dot is-ring-app
+                key: attached-by-app
+                label: Attached in this app
+              - className: sidebar-session-dot is-ring-external
+                key: attached-elsewhere
+                label: Attached elsewhere
+              - className: sidebar-session-dot is-ring-both
+                key: attached-both
+                label: Attached here and elsewhere
+              - className: sidebar-session-dot
+                key: not-attached
+                label: Not attached
+            title: Ring
+          - items:
+              - className: sidebar-session-dot is-fill-working is-blink-on
+                key: working
+                label: Working, output in last 90 s
+              - className: sidebar-session-dot is-fill-active
+                key: active
+                label: Active or running, not idle
+              - className: sidebar-session-dot is-fill-finished
+                key: finished
+                label: Finished, not opened yet
+              - className: sidebar-session-dot is-ring-app is-fill-open
+                key: open
+                label: The session you have open
+              - className: sidebar-session-dot
+                key: idle
+                label: Idle, no output for 2 min
+              - className: sidebar-session-dot is-bell-active is-blink-on
+                key: bell
+                label: Bell in the last 20 s
+            title: Dot (working and bell blink)
+      # Settings not loaded yet: the same items without the numbers.
+      - params:
+          - settings: null
+        result:
+          - items:
+              - className: sidebar-session-dot is-ring-app
+                key: attached-by-app
+                label: Attached in this app
+              - className: sidebar-session-dot is-ring-external
+                key: attached-elsewhere
+                label: Attached elsewhere
+              - className: sidebar-session-dot is-ring-both
+                key: attached-both
+                label: Attached here and elsewhere
+              - className: sidebar-session-dot
+                key: not-attached
+                label: Not attached
+            title: Ring
+          - items:
+              - className: sidebar-session-dot is-fill-working is-blink-on
+                key: working
+                label: Working, recent output
+              - className: sidebar-session-dot is-fill-active
+                key: active
+                label: Active or running, not idle
+              - className: sidebar-session-dot is-fill-finished
+                key: finished
+                label: Finished, not opened yet
+              - className: sidebar-session-dot is-ring-app is-fill-open
+                key: open
+                label: The session you have open
+              - className: sidebar-session-dot
+                key: idle
+                label: Idle, no output for a while
+              - className: sidebar-session-dot is-bell-active is-blink-on
+                key: bell
+                label: Bell rang
+            title: Dot (working and bell blink)
+  toDotItems:
+    terms:
+      # Rounded to whole units, in the order of the dot precedence.
+      - params:
+          - settings:
+              confirmBeforeKill: true
+              ghosttyThemeImport: true
+              hotkeyAccelerator: ''
+              hotkeyEnabled: false
+              launchTemplates: {}
+              selectedTerminal: null
+              sessionBellPulseMs: 15000
+              sessionIdleMs: 300000
+              sessionWorkingMs: 60000
+        result:
+          - className: sidebar-session-dot is-fill-working is-blink-on
+            key: working
+            label: Working, output in last 60 s
+          - className: sidebar-session-dot is-fill-active
+            key: active
+            label: Active or running, not idle
+          - className: sidebar-session-dot is-fill-finished
+            key: finished
+            label: Finished, not opened yet
+          - className: sidebar-session-dot is-ring-app is-fill-open
+            key: open
+            label: The session you have open
+          - className: sidebar-session-dot
+            key: idle
+            label: Idle, no output for 5 min
+          - className: sidebar-session-dot is-bell-active is-blink-on
+            key: bell
+            label: Bell in the last 15 s

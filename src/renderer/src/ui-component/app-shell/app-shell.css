@@ -37,7 +37,74 @@ body {
   display: flex;
   flex: 1;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.sidebar-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.sidebar-legend {
+  border-top: 1px solid #242428;
+  flex: none;
+  max-height: 70%;
+  overflow-y: auto;
+}
+
+.sidebar-legend-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px 4px 16px;
+}
+
+.sidebar-legend-chevron {
+  display: inline-block;
+  text-align: center;
+  width: 14px;
+}
+
+.sidebar-legend-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-legend-item {
+  align-items: center;
+  color: #a9a9b0;
+  display: flex;
+  font-size: 11px;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.sidebar-legend-title {
+  color: #77777e;
+  font-size: 10px;
+  padding: 6px 0 2px;
+  text-transform: uppercase;
+}
+
+.sidebar-legend-toggle {
+  align-items: center;
+  background: transparent;
+  border: none;
+  color: #8a8a91;
+  cursor: pointer;
+  display: flex;
+  font-size: 11px;
+  gap: 4px;
+  padding: 6px;
+  text-align: left;
+  width: 100%;
+}
+
+.sidebar-legend-toggle:hover {
+  background-color: #242429;
+  color: #d6d6da;
 }
 
 .sidebar-instance {

@@ -10,6 +10,7 @@ import {
 
 import { ApiClient } from '#src/renderer/src/business/service/api-client'
 import { type ISessionsSnapshot, useInstances } from '#src/renderer/src/business/service/instances-store'
+import { SessionDotLegend } from '#src/renderer/src/ui-component/app-shell/session-dot-legend'
 import { SessionStatusDot } from '#src/renderer/src/ui-component/app-shell/session-status-dot'
 import { CloneSessionDialog } from '#src/renderer/src/ui-component/clone-session-dialog/clone-session-dialog'
 import { Icon } from '#src/renderer/src/ui-component/icon/icon'
@@ -1040,10 +1041,13 @@ export const Sidebar = (props: ISidebarProps): ReactElement => {
 
   return (
     <div className="sidebar">
-      {instances.map((instance) => {
-        return renderInstanceGroup({ instance })
-      })}
-      {renderActionError()}
+      <div className="sidebar-scroll">
+        {instances.map((instance) => {
+          return renderInstanceGroup({ instance })
+        })}
+        {renderActionError()}
+      </div>
+      <SessionDotLegend />
       {renderMenuOverlay()}
       {renderMenu()}
       {renderCloneDialog()}
