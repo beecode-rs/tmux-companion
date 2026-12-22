@@ -34,7 +34,7 @@ const INSTANCE: IInstance = { id: 'i1', label: 'Local', type: 'local' }
 
 const CLIENT_TTY = '/dev/ttys001'
 
-const START_SESSION_NAME = 's01'
+const START_SESSION_NAME = 's-01'
 
 const TMUX_BUFFER_POLL_TOTAL_MS = 450
 
@@ -156,6 +156,16 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+test('getOrCreate starts the first session of an instance under the next default name', async () => {
+  const tmuxService = new FakeTmuxService()
+  vi.spyOn(tmuxService, 'listSessions').mockResolvedValue([])
+  const { service } = toHarness({ tmuxService })
+
+  await createTmuxPty({ service })
+
+  expect(vi.mocked(spawn)).toHaveBeenCalledWith('tmux', ['new-session', '-A', '-s', 's-01'], expect.anything())
 })
 
 test('copySelection keeps the system clipboard text when the pane app copied it locally', async () => {

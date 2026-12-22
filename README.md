@@ -19,7 +19,7 @@
 
 Tmux Companion is a small Electron + TypeScript desktop app for managing tmux sessions across the local machine and SSH machines. It does five things:
 
-- **Instances & auto-numbered sessions** — each instance is one connection to one machine, with its tmux sessions listed in a sidebar where you can create, clone, rename, kill, and switch them. New sessions are auto-numbered `s01`, `s02`, … (the next free number).
+- **Instances & auto-numbered sessions** — each instance is one connection to one machine, with its tmux sessions listed in a sidebar where you can create, clone, rename, kill, and switch them. New sessions are auto-numbered `s-01`, `s-02`, … (the next free number).
 - **Embedded terminal** — an xterm.js terminal backed by node-pty that runs your real shell inside your real tmux. Your `~/.tmux.conf` and shell rc are never touched, ptys keep running while you switch views, and it can optionally import your Ghostty theme to match your standalone terminal.
 - **External terminal picker** — launch any session in Ghostty, Terminal.app, iTerm2, or whatever your OS has installed, with user-editable launch templates.
 - **SSH instances** — remote machines go through the system `ssh` binary with your keys and `~/.ssh/config` aliases. The app never handles passwords.
@@ -43,7 +43,7 @@ The titles link to each feature's section in [resource/docs/features.md](resourc
 
 ## Features
 
-- **Auto-numbered sessions** — new sessions get the next free plain number (`s01`, `s02`, …) and never collide with a session another tool already created. Each new session opens in the machine's login-user home directory.
+- **Auto-numbered sessions** — new sessions get the next free plain number (`s-01`, `s-02`, …) and never collide with a session another tool already created. Each new session opens in the machine's login-user home directory.
 - **Cloning** — duplicate a session into a fresh one that starts in the same working directory as the source.
 - **Embedded terminal** — an xterm.js terminal runs your real shell inside your real tmux, without touching `~/.tmux.conf` or your shell rc.
 - **Ghostty theme import** — optionally import your Ghostty theme so the embedded terminal matches your standalone terminal.
@@ -130,7 +130,7 @@ The full development setup lives in [resource/docs/development.md](resource/docs
 ## Getting started
 
 1. Open the app — it comes with a **Local** instance for the machine you are on.
-2. Create a session from the instance's **New session** action; it gets the next free number (`s01`, `s02`, …) and you work with it in the embedded terminal.
+2. Create a session from the instance's **New session** action; it gets the next free number (`s-01`, `s-02`, …) and you work with it in the embedded terminal.
 3. To reach a remote machine, add an SSH instance — label, host, user, port, and an optional identity file — and connect.
 4. Clone, rename, kill, or switch sessions from the session menu, and open any session in an external terminal when you want a full OS terminal.
 

@@ -4,103 +4,112 @@ subjectType: function
 methods:
   toCloneSessionName:
     terms:
-      # Zero: source without digits, nothing taken starts at 01.
+      # Zero: source without a number, nothing taken starts at 01.
       - params:
           - names: []
             sourceName: work
-        result: work01
-      # Source without digits, first suggestion taken (plain name occupies no number).
+        result: work-01
+      # Source without a number, first suggestion taken (the plain name occupies no number).
       - params:
-          - names: [work, work01]
+          - names: [work, work-01]
             sourceName: work
-        result: work02
-      # Source with digits: strictly greater than the source's trailing number.
+        result: work-02
+      # Source with a number: strictly greater than the source's number.
       - params:
-          - names: [work01, work02]
-            sourceName: work01
-        result: work03
-      # Default sNN family clones the same way.
+          - names: [work-01, work-02]
+            sourceName: work-01
+        result: work-03
+      # Default s-NN family clones the same way.
       - params:
-          - names: [s01, s02]
-            sourceName: s01
-        result: s03
+          - names: [s-01, s-02]
+            sourceName: s-01
+        result: s-03
       # Gap fill: smallest free number wins over max+1.
       - params:
-          - names: [work01, work03]
-            sourceName: work01
-        result: work02
-      # Digit-run width preserved (work05 -> work06, not work010).
+          - names: [work-01, work-03]
+            sourceName: work-01
+        result: work-02
+      # Numbers below the source's never pull the suggestion down.
+      - params:
+          - names: [work-01, work-02]
+            sourceName: work-05
+        result: work-06
+      # Digit-run width preserved (work-05 -> work-06, not work-010).
       - params:
           - names: []
-            sourceName: work05
-        result: work06
+            sourceName: work-05
+        result: work-06
       # Single-digit width grows naturally when the number needs more digits.
       - params:
-          - names: [work9]
-            sourceName: work9
-        result: work10
-      # All-digit name: empty prefix still derives the next number.
+          - names: [work-9]
+            sourceName: work-9
+        result: work-10
+      # A digit run without its hyphen is part of the name, not a number.
       - params:
           - names: ['123']
             sourceName: '123'
-        result: '124'
-      # Hyphenated name keeps the dash in the prefix.
+        result: 123-01
+      # Hyphenated name keeps its hyphens in the prefix.
       - params:
           - names: [my-work]
             sourceName: my-work
-        result: my-work01
+        result: my-work-01
       # Non-numeric suffix never occupies a number.
       - params:
-          - names: [work7x]
+          - names: [work-7x]
             sourceName: work
-        result: work01
-      # Number-level check: work1 takes number 1 even though 'work01' is absent.
+        result: work-01
+      # Number-level check: work-1 takes number 1 even though 'work-01' is absent.
       - params:
-          - names: [work1]
+          - names: [work-1]
             sourceName: work
-        result: work02
+        result: work-02
   toNextSessionName:
     terms:
-      # Zero: empty list starts at s01 (fallback when no sessions exist).
+      # Zero: empty list starts at s-01 (fallback when no sessions exist).
       - params:
           - names: []
-        result: s01
+        result: s-01
       # One: next after a single session.
       - params:
-          - names: [s01]
-        result: s02
-      # Many: s03 when s01/s02 exist.
+          - names: [s-01]
+        result: s-02
+      # Many: s-03 when s-01/s-02 exist.
       - params:
-          - names: [s01, s02]
-        result: s03
-      # Numbering is numeric, not lexical: after s9 comes s10.
+          - names: [s-01, s-02]
+        result: s-03
+      # Numbering is numeric, not lexical: after s-9 comes s-10.
       - params:
-          - names: [s9]
-        result: s10
+          - names: [s-9]
+        result: s-10
       # Two-digit numbers pass through padStart untouched.
       - params:
-          - names: [s10]
-        result: s11
+          - names: [s-10]
+        result: s-11
       # Numbers beyond two digits are not truncated (padStart semantics).
       - params:
-          - names: [s99]
-        result: s100
+          - names: [s-99]
+        result: s-100
       # Legacy suffixed names are never counted by numbering.
       - params:
           - names: [s01-a3f9c2, s02-a3f9c2]
-        result: s01
-      # Non-sN names (work, misc) are ignored by numbering.
+        result: s-01
+      # Legacy sNN names without the hyphen are never counted by numbering.
+      - params:
+          - names: [s01, s02]
+        result: s-01
+      # Non-s-NN names (work, misc) are ignored by numbering.
       - params:
           - names: [work, misc]
-        result: s01
-      # Mixed list: only sNN counts (work ignored).
+        result: s-01
+      # Mixed list: only s-NN counts (work ignored).
       - params:
-          - names: [s01, work]
-        result: s02
+          - names: [s-01, work]
+        result: s-02
       # Unsorted input still finds the max.
       - params:
-          - names: [s03, s01, s07]
-        result: s08
+          - names: [s-03, s-01, s-07]
+        result: s-08
   validateSessionName:
     terms:
       # Plain name accepted.

@@ -26,12 +26,12 @@ const SNAPSHOT_ARGS = [
 ]
 
 const SNAPSHOT_STDOUT = [
-  'S\ts01\t2\t1\t1700000002',
-  'S\ts02\t1\t0\t1700000000',
-  'P\ts01\t1700000002\t0\t4101\t0',
-  'P\ts01\t1700000050\t1\t4102\t1',
-  'C\t/dev/ttys001\ts01\t1700000099',
-  'C\t/dev/ttys002\ts02\t1700000050',
+  'S\ts-01\t2\t1\t1700000002',
+  'S\ts-02\t1\t0\t1700000000',
+  'P\ts-01\t1700000002\t0\t4101\t0',
+  'P\ts-01\t1700000050\t1\t4102\t1',
+  'C\t/dev/ttys001\ts-01\t1700000099',
+  'C\t/dev/ttys002\ts-02\t1700000050',
 ].join('\n')
 
 const toFailedResult = (params: { code: number; stderr: string }): IExecFileResult => {
@@ -115,7 +115,7 @@ test('listSessions reads sessions, windows and clients in one tmux invocation', 
       isAttachedByApp: true,
       isAttachedElsewhere: false,
       lastOutputAtMs: 1700000050000,
-      name: 's01',
+      name: 's-01',
       panePids: [4101],
       windows: 2,
     },
@@ -125,7 +125,7 @@ test('listSessions reads sessions, windows and clients in one tmux invocation', 
       isAttachedByApp: false,
       isAttachedElsewhere: true,
       lastOutputAtMs: 0,
-      name: 's02',
+      name: 's-02',
       panePids: [],
       windows: 1,
     },
@@ -140,8 +140,8 @@ test('listClients returns the client rows of the same invocation', async () => {
 
   expect(executor.runCalls).toEqual([SNAPSHOT_ARGS])
   expect(clients).toEqual([
-    { activity: 1700000099, session: 's01', tty: '/dev/ttys001' },
-    { activity: 1700000050, session: 's02', tty: '/dev/ttys002' },
+    { activity: 1700000099, session: 's-01', tty: '/dev/ttys001' },
+    { activity: 1700000050, session: 's-02', tty: '/dev/ttys002' },
   ])
 })
 
@@ -178,27 +178,27 @@ test('createSession picks the next free name from the snapshot session rows', as
 
   const name = await service.createSession({ instance: LOCAL_INSTANCE })
 
-  expect(name).toBe('s03')
-  expect(executor.runCalls).toEqual([SNAPSHOT_ARGS, ['new-session', '-d', '-s', 's03', '-c', '/Users/test']])
+  expect(name).toBe('s-03')
+  expect(executor.runCalls).toEqual([SNAPSHOT_ARGS, ['new-session', '-d', '-s', 's-03', '-c', '/Users/test']])
 })
 
 test('createSession starts a new session in the login user home directory', async () => {
   const executor = new FakeExecutor()
   const { service } = toHarness({ executor })
 
-  const name = await service.createSession({ instance: LOCAL_INSTANCE, name: 's02' })
+  const name = await service.createSession({ instance: LOCAL_INSTANCE, name: 's-02' })
 
-  expect(name).toBe('s02')
-  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's02', '-c', '/Users/test'])
+  expect(name).toBe('s-02')
+  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's-02', '-c', '/Users/test'])
 })
 
 test('createSession keeps an explicit start path without a home lookup', async () => {
   const executor = new FakeExecutor()
   const { service } = toHarness({ executor })
 
-  await service.createSession({ instance: LOCAL_INSTANCE, name: 's02', startPath: '/srv/app' })
+  await service.createSession({ instance: LOCAL_INSTANCE, name: 's-02', startPath: '/srv/app' })
 
-  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's02', '-c', '/srv/app'])
+  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's-02', '-c', '/srv/app'])
   expect(executor.readHomePathCalls).toBe(0)
 })
 
@@ -207,9 +207,9 @@ test('createSession trims the resolved home path', async () => {
   executor.homePath = '/home/remote-user\n'
   const { service } = toHarness({ executor })
 
-  await service.createSession({ instance: LOCAL_INSTANCE, name: 's02' })
+  await service.createSession({ instance: LOCAL_INSTANCE, name: 's-02' })
 
-  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's02', '-c', '/home/remote-user'])
+  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's-02', '-c', '/home/remote-user'])
 })
 
 test('createSession falls back to the tmux server directory when the home lookup fails', async () => {
@@ -217,9 +217,9 @@ test('createSession falls back to the tmux server directory when the home lookup
   executor.homePath = new Error('ssh: connect to host box.io port 22: Operation timed out')
   const { service } = toHarness({ executor })
 
-  await service.createSession({ instance: LOCAL_INSTANCE, name: 's02' })
+  await service.createSession({ instance: LOCAL_INSTANCE, name: 's-02' })
 
-  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's02'])
+  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's-02'])
 })
 
 test('createSession falls back to the tmux server directory when the home path resolves empty', async () => {
@@ -227,7 +227,7 @@ test('createSession falls back to the tmux server directory when the home path r
   executor.homePath = '\n'
   const { service } = toHarness({ executor })
 
-  await service.createSession({ instance: LOCAL_INSTANCE, name: 's02' })
+  await service.createSession({ instance: LOCAL_INSTANCE, name: 's-02' })
 
-  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's02'])
+  expect(toNewSessionArgs(executor)).toEqual(['new-session', '-d', '-s', 's-02'])
 })

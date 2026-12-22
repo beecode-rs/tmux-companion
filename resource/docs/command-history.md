@@ -9,7 +9,7 @@ Anything an app *types into an interactive shell* becomes shell history. Relay's
 ```
 PATH=/home/linuxbrew/.linuxbrew/bin:...; relay_tmux_exe=$(readlink "/proc/$(pgrep ...)"); ... > "$HOME/.cmh-tmux-sessions"
 echo __cmh_shell_"done"__
-tmux attach-session -t my-session 2>/dev/null || tmux attach-session 2>/dev/null || tmux new-session -A -s s01 -c '/Users/milos'
+tmux attach-session -t my-session 2>/dev/null || tmux attach-session 2>/dev/null || tmux new-session -A -s s-01 -c '/Users/milos'
 ```
 
 The fix has two halves: prefer paths that never touch an interactive shell at all, and make the few commands that must be typed invisible to history.
@@ -18,7 +18,7 @@ The fix has two halves: prefer paths that never touch an interactive shell at al
 
 Everything the app does with tmux goes through one of these, none of which pass through an interactive shell's line editor:
 
-- **PTY spawns are direct argv** — node-pty spawns `tmux new-session -A -s s01` (or `ssh … -- env PATH=… tmux …`) as a process, not as text typed into a shell. There is no shell in between to record anything.
+- **PTY spawns are direct argv** — node-pty spawns `tmux new-session -A -s s-01` (or `ssh … -- env PATH=… tmux …`) as a process, not as text typed into a shell. There is no shell in between to record anything.
 - **Control mode is a `tmux -C` client process**, spawned the same way.
 - **One-shot commands run as non-interactive exec** — `tmux list-sessions`, `switch-client`, etc. via `ExecFileUtil`, and remote ones via `ssh host -- env PATH=… tmux …`. A command run through ssh's exec channel is never added to the remote shell's history, because it is never typed into an interactive shell.
 

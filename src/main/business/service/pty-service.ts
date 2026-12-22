@@ -11,6 +11,7 @@ import { SshExecutor } from '#src/main/exec/ssh-executor'
 import { LoginPathUtil } from '#src/main/util/login-path-util'
 import { shellQuoteUtil } from '#src/main/util/shell-quote-util'
 import { type IInstance } from '#src/shared/instance-model'
+import { sessionNamingUtil } from '#src/shared/session-naming-util'
 import { type TerminalMode } from '#src/shared/terminal-mode-model'
 import {
   type IScrollStateFrame,
@@ -1004,7 +1005,7 @@ export class PtyService {
       return mostRecentSession.name
     }
 
-    return 's01'
+    return sessionNamingUtil.toNextSessionName({ names: [] })
   }
 
   protected _toTmuxKey(params: { instanceId: string }): string {
