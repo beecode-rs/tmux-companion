@@ -4,6 +4,7 @@ import { type Duplex } from 'node:stream'
 import { type RawData, WebSocket, WebSocketServer } from 'ws'
 
 import { type PtyService } from '#src/main/business/service/pty-service'
+import { ptyCloseCodeConstant } from '#src/shared/pty-close-code-constant'
 import { type TerminalMode } from '#src/shared/terminal-mode-model'
 import {
   type IGetScrollStateFrame,
@@ -17,6 +18,8 @@ import {
   type ISelectionTextFrame,
   type IWriteClipboardFrame,
 } from '#src/shared/terminal-selection-model'
+
+const PTY_CLOSE_REASON_MAX_BYTES = 123
 
 const PTY_EXIT_CLOSE_CODE = 4000
 
@@ -47,6 +50,8 @@ interface IScrollFrame {
 }
 
 export class PtyWsServer {
+  protected readonly _openSockets = new Map<string, Set<WebSocket>>()
+
   protected readonly _ptyService: PtyService
 
   protected readonly _token: string
@@ -70,6 +75,48 @@ export class PtyWsServer {
     })
 
     this._wss.close()
+  }
+
+  protected _addOpenSocket(params: { key: string; ws: WebSocket }): void {
+    const { key, ws } = params
+    const sockets = this._openSockets.get(key) ?? new Set<WebSocket>()
+
+    sockets.add(ws)
+    this._openSockets.set(key, sockets)
+  }
+
+  protected async _destroyEvictedPty(params: {
+    code: number
+    instanceId: string
+    mode: TerminalMode
+    pendingPty: Promise<unknown>
+  }): Promise<void> {
+    const { code, instanceId, mode, pendingPty } = params
+
+    if (code !== ptyCloseCodeConstant.eviction || mode !== 'tmux') {
+      return
+    }
+
+    await pendingPty.catch(() => {
+      return undefined
+    })
+    await this._ptyService.saveAttachedSession({ instanceId }).catch(() => {
+      return undefined
+    })
+
+    if (this._hasOpenSocket({ key: this._toSocketKey({ instanceId, mode }) })) {
+      return
+    }
+
+    this._ptyService.destroy({ instanceId, mode })
+  }
+
+  protected _hasOpenSocket(params: { key: string }): boolean {
+    const { key } = params
+
+    return [...(this._openSockets.get(key) ?? [])].some((ws) => {
+      return ws.readyState === WebSocket.OPEN
+    })
   }
 
   protected _handleClientFrame(params: { data: RawData; instanceId: string; mode: TerminalMode; ws: WebSocket }): void {
@@ -177,18 +224,37 @@ export class PtyWsServer {
       queuedFrames.push(data)
     }
 
+    const unsubscribers: (() => void)[] = []
+
+    const socketKey = this._toSocketKey({ instanceId: params.instanceId, mode: params.mode })
+
+    this._addOpenSocket({ key: socketKey, ws: params.ws })
+
+    const pendingPty = this._ptyService.getOrCreate({ instanceId: params.instanceId, mode: params.mode })
+
     params.ws.on('message', queueFrame)
+    params.ws.on('close', (code) => {
+      unsubscribers.forEach((unsubscribe) => {
+        unsubscribe()
+      })
+      this._removeOpenSocket({ key: socketKey, ws: params.ws })
+      void this._destroyEvictedPty({ code, instanceId: params.instanceId, mode: params.mode, pendingPty })
+    })
 
     try {
-      await this._ptyService.getOrCreate({ instanceId: params.instanceId, mode: params.mode })
+      await pendingPty
     } catch (error) {
       params.ws.off('message', queueFrame)
-      params.ws.close(PTY_UNKNOWN_INSTANCE_CLOSE_CODE, this._toErrorMessage({ error }))
+      params.ws.close(PTY_UNKNOWN_INSTANCE_CLOSE_CODE, this._toCloseReason({ reason: this._toErrorMessage({ error }) }))
 
       return
     }
 
     params.ws.off('message', queueFrame)
+
+    if (params.ws.readyState !== WebSocket.OPEN) {
+      return
+    }
 
     const handleFrame = (data: RawData): void => {
       this._handleClientFrame({ data, instanceId: params.instanceId, mode: params.mode, ws: params.ws })
@@ -217,10 +283,7 @@ export class PtyWsServer {
       mode: params.mode,
     })
 
-    params.ws.on('close', () => {
-      unsubscribeData()
-      unsubscribeExit()
-    })
+    unsubscribers.push(unsubscribeData, unsubscribeExit)
 
     params.ws.on('error', () => {
       params.ws.close()
@@ -279,6 +342,17 @@ export class PtyWsServer {
     return timingSafeEqual(expectedBuffer, providedBuffer)
   }
 
+  protected _removeOpenSocket(params: { key: string; ws: WebSocket }): void {
+    const { key, ws } = params
+    const sockets = this._openSockets.get(key)
+
+    sockets?.delete(ws)
+
+    if (sockets?.size === 0) {
+      this._openSockets.delete(key)
+    }
+  }
+
   protected _sendScrollState(params: { scrollState: IScrollStateFrame; ws: WebSocket }): void {
     if (params.ws.readyState !== WebSocket.OPEN) {
       return
@@ -295,6 +369,13 @@ export class PtyWsServer {
     const frame: ISelectionTextFrame = { text: params.text, type: 'selection-text' }
 
     params.ws.send(Buffer.from(JSON.stringify(frame)))
+  }
+
+  protected _toCloseReason(params: { reason: string }): string {
+    const { reason } = params
+    const { read } = new TextEncoder().encodeInto(reason, new Uint8Array(PTY_CLOSE_REASON_MAX_BYTES))
+
+    return reason.slice(0, read)
   }
 
   protected _toCopySelectionFrame(params: { text: string }): ICopySelectionFrame | null {
@@ -467,6 +548,12 @@ export class PtyWsServer {
     }
 
     return { type: 'selection-start' }
+  }
+
+  protected _toSocketKey(params: { instanceId: string; mode: TerminalMode }): string {
+    const { instanceId, mode } = params
+
+    return `${instanceId}:${mode}`
   }
 
   protected _toText(params: { data: RawData }): string {

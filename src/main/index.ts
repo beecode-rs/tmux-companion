@@ -1,4 +1,4 @@
-import { BrowserWindow, type IpcMainEvent, app, ipcMain } from 'electron'
+import { BrowserWindow, type IpcMainEvent, app, ipcMain, powerMonitor } from 'electron'
 import { join } from 'node:path'
 
 import { SettingsRepo } from '#src/main/business/repo/settings-repo'
@@ -8,6 +8,7 @@ import { GhosttyThemeService } from '#src/main/business/service/ghostty-theme-se
 import { HotkeyService } from '#src/main/business/service/hotkey-service'
 import { InstanceService } from '#src/main/business/service/instance-service'
 import { LocalNetworkPermissionService } from '#src/main/business/service/local-network-permission-service'
+import { PowerStateService } from '#src/main/business/service/power-state-service'
 import { ProcessService } from '#src/main/business/service/process-service'
 import { PtyService } from '#src/main/business/service/pty-service'
 import { SessionStatusService } from '#src/main/business/service/session-status-service'
@@ -30,7 +31,11 @@ const DEFAULT_WINDOW_HEIGHT = 800
 
 const DEFAULT_WINDOW_WIDTH = 1200
 
+const GET_POWER_STATE_CHANNEL = 'app:getPowerState'
+
 const GET_VERSION_CHANNEL = 'app:getVersion'
+
+const POWER_STATE_CHANGED_CHANNEL = 'app:powerStateChanged'
 
 const SELECTION_CHANGED_CHANNEL = 'app:selectionChanged'
 
@@ -251,6 +256,7 @@ const bootstrapApp = async (): Promise<void> => {
   const processService = new ProcessService()
   const sessionStatusService = new SessionStatusService({ processService, settingsRepo, tmuxService })
   const updateService = new UpdateService()
+  const powerStateService = new PowerStateService({ powerMonitor })
   const localNetworkPermissionService = new LocalNetworkPermissionService()
   const deepLinkService = new DeepLinkService({
     onActivateSession: (params) => {
@@ -312,6 +318,33 @@ const bootstrapApp = async (): Promise<void> => {
   })
 
   ipcMain.on(SET_SELECTED_INSTANCE_CHANNEL, toSelectedInstanceHandler({ settingsRepo }))
+
+  ipcMain.on(GET_POWER_STATE_CHANNEL, (event) => {
+    event.returnValue = powerStateService.getState()
+  })
+
+  powerStateService.onChange({
+    callback: (powerState) => {
+      BrowserWindow.getAllWindows().forEach((window) => {
+        window.webContents.send(POWER_STATE_CHANGED_CHANNEL, powerState)
+      })
+    },
+  })
+  powerStateService.start()
+
+  const lastPowerState = { isPaused: powerStateService.getState().isPaused }
+
+  powerStateService.onChange({
+    callback: ({ isPaused }) => {
+      const isResumed = lastPowerState.isPaused && !isPaused
+
+      lastPowerState.isPaused = isPaused
+
+      if (isResumed) {
+        controlModeService.restartUnhealthy()
+      }
+    },
+  })
 
   ipcMain.handle(GET_VERSION_CHANNEL, () => {
     return app.getVersion()
@@ -376,6 +409,7 @@ const bootstrapApp = async (): Promise<void> => {
         window.webContents.send(SESSIONS_CHANGED_CHANNEL, params.instanceId)
       })
     },
+    powerStateService,
     ptyService,
     settingsRepo,
     tmuxService,
@@ -403,6 +437,7 @@ const bootstrapApp = async (): Promise<void> => {
   })
 
   app.on('will-quit', () => {
+    powerStateService.stop()
     trayService.stop()
     hotkeyService.stop()
     controlModeService.stopAll()

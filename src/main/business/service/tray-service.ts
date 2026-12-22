@@ -2,10 +2,13 @@ import { Menu, type MenuItemConstructorOptions, type NativeImage, Tray, app, nat
 
 import { type SettingsRepo } from '#src/main/business/repo/settings-repo'
 import { type ControlModeService } from '#src/main/business/service/control-mode-service'
+import { type PowerStateService } from '#src/main/business/service/power-state-service'
 import { type PtyService } from '#src/main/business/service/pty-service'
 import { type TmuxService } from '#src/main/business/service/tmux-service'
 import { type ITrayIconColor, trayIconUtil } from '#src/main/business/service/tray-icon-util'
+import { trayRefreshUtil } from '#src/main/business/service/tray-refresh-util'
 import { type IInstance } from '#src/shared/instance-model'
+import { type IPowerState } from '#src/shared/power-state-model'
 import { type ISessionInfo } from '#src/shared/session-model'
 
 const TRAY_ICON_DARK_THEME_COLOR_RGB: ITrayIconColor = [255, 255, 255]
@@ -20,7 +23,9 @@ const TRAY_ICON_PNG_32_BASE64 =
 
 const TRAY_REFRESH_DEBOUNCE_MS = 250
 
-const TRAY_POLL_INTERVAL_MS = 5000
+const TRAY_SAFETY_INTERVAL_BATTERY_MS = 60000
+
+const TRAY_SAFETY_INTERVAL_MS = 30000
 
 export type ITrayActivateSessionCallback = (params: { instanceId: string }) => void
 
@@ -31,6 +36,16 @@ export type ITraySessionSwitchedCallback = (params: { instanceId: string }) => v
 interface ITrayInstanceSessions {
   instance: IInstance
   sessions: ISessionInfo[] | null
+}
+
+interface ITrayCachedSessions {
+  connectionKey: string
+  sessions: ISessionInfo[] | null
+}
+
+interface ITrayPendingRefresh {
+  instanceIds: Set<string>
+  isSafetyRefresh: boolean
 }
 
 export class TrayService {
@@ -46,21 +61,35 @@ export class TrayService {
 
   protected readonly _onSessionSwitched: ITraySessionSwitchedCallback
 
+  protected readonly _powerStateService: PowerStateService
+
   protected readonly _ptyService: PtyService
 
   protected readonly _settingsRepo: SettingsRepo
 
   protected readonly _tmuxService: TmuxService
 
+  protected _cachedSessions = new Map<string, ITrayCachedSessions>()
+
+  protected _isPaused = false
+
   protected _isRefreshing = false
 
   protected _isStopped = true
+
+  protected _menuSignature: string | undefined
+
+  protected _pendingRefresh: ITrayPendingRefresh = { instanceIds: new Set(), isSafetyRefresh: false }
 
   protected _pollIntervalId: ReturnType<typeof setInterval> | null = null
 
   protected _refreshTimeoutId: ReturnType<typeof setTimeout> | null = null
 
   protected _tray: Tray | null = null
+
+  protected _unsubscribeInstancesChange: (() => void) | undefined
+
+  protected _unsubscribePowerChange: (() => void) | undefined
 
   protected _unsubscribeRefresh: (() => void) | null = null
 
@@ -73,6 +102,7 @@ export class TrayService {
     onActivateSession: ITrayActivateSessionCallback
     onFocusWindow: ITrayFocusWindowCallback
     onSessionSwitched: ITraySessionSwitchedCallback
+    powerStateService: PowerStateService
     ptyService: PtyService
     settingsRepo: SettingsRepo
     tmuxService: TmuxService
@@ -83,6 +113,7 @@ export class TrayService {
     this._onActivateSession = params.onActivateSession
     this._onFocusWindow = params.onFocusWindow
     this._onSessionSwitched = params.onSessionSwitched
+    this._powerStateService = params.powerStateService
     this._ptyService = params.ptyService
     this._settingsRepo = params.settingsRepo
     this._tmuxService = params.tmuxService
@@ -112,14 +143,27 @@ export class TrayService {
     }
 
     this._unsubscribeRefresh = this._controlModeService.onRefresh({
-      callback: () => {
-        this._scheduleRefresh()
+      callback: (instanceId) => {
+        this._requestInstanceRefresh({ instanceId })
       },
     })
 
-    this._pollIntervalId = setInterval(() => {
-      this._scheduleRefresh()
-    }, TRAY_POLL_INTERVAL_MS)
+    this._unsubscribeInstancesChange = this._settingsRepo.onInstancesChange({
+      callback: () => {
+        this._requestSafetyRefresh()
+      },
+    })
+
+    this._unsubscribePowerChange = this._powerStateService.onChange({
+      callback: (powerState) => {
+        this._handlePowerStateChange({ powerState })
+      },
+    })
+
+    const powerState = this._powerStateService.getState()
+
+    this._isPaused = powerState.isPaused
+    this._restartPollInterval({ powerState })
 
     void this._refresh()
   }
@@ -131,10 +175,12 @@ export class TrayService {
 
     this._isStopped = true
 
-    if (this._pollIntervalId !== null) {
-      clearInterval(this._pollIntervalId)
-      this._pollIntervalId = null
-    }
+    this._clearPollInterval()
+    this._unsubscribeInstancesChange?.()
+    this._unsubscribePowerChange?.()
+    this._cachedSessions = new Map()
+    this._menuSignature = undefined
+    this._pendingRefresh = { instanceIds: new Set(), isSafetyRefresh: false }
 
     if (this._refreshTimeoutId !== null) {
       clearTimeout(this._refreshTimeoutId)
@@ -202,7 +248,7 @@ export class TrayService {
     }
 
     this._onSessionSwitched({ instanceId: params.instanceId })
-    this._scheduleRefresh()
+    this._requestInstanceRefresh({ instanceId: params.instanceId })
   }
 
   protected async _handleCreateSession(params: { instance: IInstance }): Promise<void> {
@@ -217,7 +263,7 @@ export class TrayService {
     } catch {
       return
     } finally {
-      this._scheduleRefresh()
+      this._requestInstanceRefresh({ instanceId: params.instance.id })
     }
   }
 
@@ -228,29 +274,116 @@ export class TrayService {
       return
     }
 
+    const pendingRefresh = this._pendingRefresh
+
+    this._pendingRefresh = { instanceIds: new Set(), isSafetyRefresh: false }
     this._isRefreshing = true
 
     try {
       const instanceSessions = await Promise.all(
         this._settingsRepo.getInstances().map(async (instance) => {
-          return await this._toInstanceSessions({ instance })
+          return await this._resolveInstanceSessions({ instance, pendingRefresh })
         }),
       )
 
-      if (this._isStopped) {
+      if (this._tray !== tray) {
         return
       }
 
-      tray.setContextMenu(Menu.buildFromTemplate(this._toMenuTemplate({ instanceSessions })))
+      this._cacheSessions({ instanceSessions })
+      this._applyMenu({ instanceSessions, tray })
     } catch {
       return
     } finally {
       this._isRefreshing = false
+      this._scheduleRefresh()
     }
   }
 
+  protected async _resolveInstanceSessions(params: {
+    instance: IInstance
+    pendingRefresh: ITrayPendingRefresh
+  }): Promise<ITrayInstanceSessions> {
+    const { instance, pendingRefresh } = params
+    const cachedSessions = this._toCachedSessions({ instance })
+    const isQueryNeeded = trayRefreshUtil.isSessionQueryNeeded({
+      cachedSessions,
+      isHealthy: this._controlModeService.isHealthy({ instanceId: instance.id }),
+      isQueryRequested: pendingRefresh.instanceIds.has(instance.id),
+      isSafetyRefresh: pendingRefresh.isSafetyRefresh,
+    })
+
+    if (isQueryNeeded || cachedSessions === undefined) {
+      return await this._toInstanceSessions({ instance })
+    }
+
+    return { instance, sessions: cachedSessions }
+  }
+
+  protected _toCachedSessions(params: { instance: IInstance }): ISessionInfo[] | null | undefined {
+    const { instance } = params
+    const cached = this._cachedSessions.get(instance.id)
+
+    if (cached?.connectionKey !== trayRefreshUtil.toConnectionKey({ instance })) {
+      return undefined
+    }
+
+    return cached.sessions
+  }
+
+  protected _cacheSessions(params: { instanceSessions: ITrayInstanceSessions[] }): void {
+    const { instanceSessions } = params
+
+    this._cachedSessions = new Map(
+      instanceSessions.map(({ instance, sessions }) => {
+        return [instance.id, { connectionKey: trayRefreshUtil.toConnectionKey({ instance }), sessions }]
+      }),
+    )
+  }
+
+  protected _applyMenu(params: { instanceSessions: ITrayInstanceSessions[]; tray: Tray }): void {
+    const { instanceSessions, tray } = params
+    const menuSignature = trayRefreshUtil.toMenuSignature({ instanceSessions })
+
+    if (menuSignature === this._menuSignature) {
+      return
+    }
+
+    tray.setContextMenu(Menu.buildFromTemplate(this._toMenuTemplate({ instanceSessions })))
+    this._menuSignature = menuSignature
+  }
+
+  protected _requestInstanceRefresh(params: { instanceId: string }): void {
+    const { instanceId } = params
+
+    if (this._isStopped) {
+      return
+    }
+
+    this._pendingRefresh.instanceIds.add(instanceId)
+    this._scheduleRefresh()
+  }
+
+  protected _requestSafetyRefresh(): void {
+    if (this._isStopped) {
+      return
+    }
+
+    this._pendingRefresh = { ...this._pendingRefresh, isSafetyRefresh: true }
+    this._scheduleRefresh()
+  }
+
+  protected _requestFullRefresh(): void {
+    this._settingsRepo.getInstances().forEach((instance) => {
+      this._requestInstanceRefresh({ instanceId: instance.id })
+    })
+  }
+
   protected _scheduleRefresh(): void {
-    if (this._isStopped || this._refreshTimeoutId !== null) {
+    const { instanceIds, isSafetyRefresh } = this._pendingRefresh
+    const hasPendingRefresh = isSafetyRefresh || instanceIds.size > 0
+
+    if (this._isStopped || this._isRefreshing || this._refreshTimeoutId !== null || !hasPendingRefresh) {
       return
     }
 
@@ -258,6 +391,49 @@ export class TrayService {
       this._refreshTimeoutId = null
       void this._refresh()
     }, TRAY_REFRESH_DEBOUNCE_MS)
+  }
+
+  protected _handlePowerStateChange(params: { powerState: IPowerState }): void {
+    const { powerState } = params
+    const isResumed = this._isPaused && !powerState.isPaused
+
+    this._isPaused = powerState.isPaused
+    this._restartPollInterval({ powerState })
+
+    if (isResumed) {
+      this._requestFullRefresh()
+    }
+  }
+
+  protected _clearPollInterval(): void {
+    if (this._pollIntervalId !== null) {
+      clearInterval(this._pollIntervalId)
+      this._pollIntervalId = null
+    }
+  }
+
+  protected _restartPollInterval(params: { powerState: IPowerState }): void {
+    const { powerState } = params
+
+    this._clearPollInterval()
+
+    if (powerState.isPaused) {
+      return
+    }
+
+    this._pollIntervalId = setInterval(() => {
+      this._requestSafetyRefresh()
+    }, this._toSafetyIntervalMs({ powerState }))
+  }
+
+  protected _toSafetyIntervalMs(params: { powerState: IPowerState }): number {
+    const { powerState } = params
+
+    if (powerState.isOnBattery) {
+      return TRAY_SAFETY_INTERVAL_BATTERY_MS
+    }
+
+    return TRAY_SAFETY_INTERVAL_MS
   }
 
   protected _toInstanceMenuItem(params: { instanceSessions: ITrayInstanceSessions }): MenuItemConstructorOptions {

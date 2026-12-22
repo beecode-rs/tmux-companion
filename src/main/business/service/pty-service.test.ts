@@ -41,6 +41,12 @@ const TMUX_BUFFER_POLL_TOTAL_MS = 450
 const clipboardState = { text: '' }
 
 class MemorySettingsRepoStub {
+  lastSessions: string[] = []
+
+  setLastSession(params: { fullSessionName: string }): void {
+    this.lastSessions.push(params.fullSessionName)
+  }
+
   getInstances(): IInstance[] {
     return [INSTANCE]
   }
@@ -264,4 +270,153 @@ test('writeClipboard works in tmux and machine modes and ignores empty text', as
   expect(clipboardState.text).toBe('machine copy')
   expect(vi.mocked(clipboard.writeText)).toHaveBeenCalledTimes(2)
   expect(vi.mocked(clipboard.writeText)).not.toHaveBeenCalledWith('')
+})
+
+const toEmittingPty = (): { emit: (data: string) => void } => {
+  const emitter = { emit: (_data: string): void => undefined }
+
+  vi.mocked(spawn).mockImplementation(() => {
+    return {
+      ...toFakePty(),
+      onData: (callback: (data: string) => void) => {
+        emitter.emit = callback
+
+        return { dispose: () => undefined }
+      },
+    }
+  })
+
+  return emitter
+}
+
+const toReceived = (params: { service: PtyService }): string[] => {
+  const received: string[] = []
+
+  params.service.onData({
+    callback: (data) => {
+      received.push(data)
+    },
+    instanceId: INSTANCE.id,
+    mode: 'tmux',
+  })
+
+  return received
+}
+
+test('output before the first subscriber is replayed to it once, in order', async () => {
+  const emitter = toEmittingPty()
+  const { service } = toHarness({})
+  await createTmuxPty({ service })
+  emitter.emit('\u001b[?1049h')
+  emitter.emit('first')
+
+  const firstReceived = toReceived({ service })
+  const secondReceived = toReceived({ service })
+  emitter.emit('live')
+
+  expect(firstReceived).toEqual(['\u001b[?1049h', 'first', 'live'])
+  expect(secondReceived).toEqual(['live'])
+})
+
+test('buffering stops for good after the first subscriber leaves', async () => {
+  const emitter = toEmittingPty()
+  const { service } = toHarness({})
+  await createTmuxPty({ service })
+  const unsubscribe = service.onData({ callback: () => undefined, instanceId: INSTANCE.id, mode: 'tmux' })
+
+  unsubscribe()
+  emitter.emit('unseen')
+
+  expect(toReceived({ service })).toEqual([])
+})
+
+test('the pending output drops the oldest whole chunks above 256 KB', async () => {
+  const emitter = toEmittingPty()
+  const { service } = toHarness({})
+  await createTmuxPty({ service })
+  const chunk = 'x'.repeat(100 * 1024)
+  emitter.emit(`1${chunk}`)
+  emitter.emit(`2${chunk}`)
+  emitter.emit(`3${chunk}`)
+
+  expect(
+    toReceived({ service }).map((data) => {
+      return data[0]
+    }),
+  ).toEqual(['2', '3'])
+})
+
+const toSaveHarness = async (params: {
+  listClients: () => Promise<ITmuxClientRow[]>
+}): Promise<{ service: PtyService; settingsRepo: MemorySettingsRepoStub }> => {
+  const tmuxService = new FakeTmuxService()
+  const settingsRepo = new MemorySettingsRepoStub()
+  const service = new PtyService({
+    settingsRepo: settingsRepo as unknown as SettingsRepo,
+    tmuxService: tmuxService as unknown as TmuxService,
+  })
+  await createTmuxPty({ service })
+  await service.resolveClientTty({ instanceId: INSTANCE.id })
+  vi.spyOn(tmuxService, 'listClients').mockImplementation(params.listClients)
+
+  return { service, settingsRepo }
+}
+
+test('saveAttachedSession stores the session the client tty is on now', async () => {
+  const { service, settingsRepo } = await toSaveHarness({
+    listClients: async () => {
+      return [
+        { activity: 2, session: START_SESSION_NAME, tty: '/dev/ttys999' },
+        { activity: 1, session: 'switched', tty: CLIENT_TTY },
+      ]
+    },
+  })
+
+  await service.saveAttachedSession({ instanceId: INSTANCE.id })
+
+  expect(settingsRepo.lastSessions).toEqual(['switched'])
+})
+
+test('saveAttachedSession resolves without saving when the lookup fails', async () => {
+  const { service, settingsRepo } = await toSaveHarness({
+    listClients: async () => {
+      throw new Error('ssh down')
+    },
+  })
+
+  await service.saveAttachedSession({ instanceId: INSTANCE.id })
+
+  expect(settingsRepo.lastSessions).toEqual([])
+})
+
+test('saveAttachedSession gives up on a lookup that hangs', async () => {
+  const { service, settingsRepo } = await toSaveHarness({
+    listClients: () => {
+      return new Promise<ITmuxClientRow[]>(() => undefined)
+    },
+  })
+
+  const saved = service.saveAttachedSession({ instanceId: INSTANCE.id })
+  await vi.advanceTimersByTimeAsync(3000)
+  await saved
+
+  expect(settingsRepo.lastSessions).toEqual([])
+})
+
+test('saveAttachedSession saves nothing when the client was destroyed during the lookup', async () => {
+  const lookup: { resolve: (rows: ITmuxClientRow[]) => void } = { resolve: () => undefined }
+  const { service, settingsRepo } = await toSaveHarness({
+    listClients: () => {
+      return new Promise<ITmuxClientRow[]>((resolve) => {
+        lookup.resolve = resolve
+      })
+    },
+  })
+
+  const saved = service.saveAttachedSession({ instanceId: INSTANCE.id })
+  service.destroy({ instanceId: INSTANCE.id, mode: 'tmux' })
+  lookup.resolve([{ activity: 1, session: 'other-instance', tty: CLIENT_TTY }])
+  await saved
+
+  expect(settingsRepo.lastSessions).toEqual([])
 })

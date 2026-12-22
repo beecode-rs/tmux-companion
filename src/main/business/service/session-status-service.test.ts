@@ -514,6 +514,47 @@ test('new work clears the finished mark and the next quiet period sets it again'
   expect((await listFirst({ service })).isFinished).toBe(true)
 })
 
+test('work that started and ended between two samples is marked finished until it is opened', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo()], tmuxService })
+  await listFirst({ service })
+  vi.setSystemTime(START_AT_MS + WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(false)
+
+  const lastOutputAtMs = START_AT_MS + 2 * WORKING_MS
+  setSessions({ sessions: [toSessionInfo({ lastOutputAtMs })], tmuxService })
+  vi.setSystemTime(lastOutputAtMs + WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(true)
+  expect((await listFirst({ service })).isFinished).toBe(true)
+  expect((await listFirst({ openSessionName: 's01', service })).isFinished).toBe(false)
+  expect((await listFirst({ service })).isFinished).toBe(false)
+  expect((await listFirst({ service })).isFinished).toBe(false)
+})
+
+test('output that first shows up at the very first sample is not marked finished', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo()], tmuxService })
+  vi.setSystemTime(START_AT_MS + 2 * WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(false)
+})
+
+test('output missed since the session was last seen open does not mark it finished', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo()], tmuxService })
+  vi.setSystemTime(START_AT_MS + WORKING_MS)
+  await listFirst({ openSessionName: 's01', service })
+
+  const lastOutputAtMs = START_AT_MS + WORKING_MS + POLL_MS
+  setSessions({ sessions: [toSessionInfo({ lastOutputAtMs })], tmuxService })
+  vi.setSystemTime(lastOutputAtMs + WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(false)
+  expect((await listFirst({ service })).isFinished).toBe(false)
+})
+
 test('the status carries every tmux fact of the session', async () => {
   const { service, tmuxService } = toHarness()
   const sessionInfo = toSessionInfo({ isAttachedElsewhere: true, name: 'turnstone' })

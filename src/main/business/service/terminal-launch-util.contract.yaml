@@ -42,6 +42,10 @@ methods:
           - StrictHostKeyChecking=accept-new
           - -o
           - ConnectTimeout=10
+          - -o
+          - ServerAliveInterval=15
+          - -o
+          - ServerAliveCountMax=2
           - -p
           - '2222'
           - -i
@@ -76,6 +80,10 @@ methods:
           - StrictHostKeyChecking=accept-new
           - -o
           - ConnectTimeout=10
+          - -o
+          - ServerAliveInterval=15
+          - -o
+          - ServerAliveCountMax=2
           - -t
           - my-alias
           - --

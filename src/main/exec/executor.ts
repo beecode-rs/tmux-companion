@@ -5,8 +5,8 @@ import { type IInstance } from '#src/shared/instance-model'
 
 export interface IExecutor {
   readHomePath: () => Promise<string>
-  run: (args: string[]) => Promise<IExecFileResult>
-  runCommand: (args: string[]) => Promise<IExecFileResult>
+  run: (args: string[], params?: { timeoutMs: number }) => Promise<IExecFileResult>
+  runCommand: (args: string[], params?: { timeoutMs: number }) => Promise<IExecFileResult>
 }
 
 export const executorFactory = {

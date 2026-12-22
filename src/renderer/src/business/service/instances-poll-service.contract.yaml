@@ -1,0 +1,69 @@
+subject: instancesPollService
+module: ./instances-poll-service.js
+subjectType: function
+methods:
+  resolveBatteryFactor:
+    terms:
+      - params:
+          - isOnBattery: false
+        result: 1
+      - params:
+          - isOnBattery: true
+        result: 2
+  resolvePollIntervalMs:
+    terms:
+      - params:
+          - failureCount: 0
+            isFast: true
+            isOnBattery: false
+        result: 2000
+      - params:
+          - failureCount: 0
+            isFast: false
+            isOnBattery: false
+        result: 15000
+      - params:
+          - failureCount: 0
+            isFast: true
+            isOnBattery: true
+        result: 4000
+      - params:
+          - failureCount: 0
+            isFast: false
+            isOnBattery: true
+        result: 30000
+      - params:
+          - failureCount: 2
+            isFast: true
+            isOnBattery: false
+        result: 2000
+      - params:
+          - failureCount: 3
+            isFast: true
+            isOnBattery: false
+        result: 10000
+      - params:
+          - failureCount: 3
+            isFast: false
+            isOnBattery: false
+        result: 15000
+      - params:
+          - failureCount: 5
+            isFast: true
+            isOnBattery: false
+        result: 10000
+      - params:
+          - failureCount: 6
+            isFast: true
+            isOnBattery: false
+        result: 30000
+      - params:
+          - failureCount: 6
+            isFast: false
+            isOnBattery: false
+        result: 30000
+      - params:
+          - failureCount: 6
+            isFast: true
+            isOnBattery: true
+        result: 60000

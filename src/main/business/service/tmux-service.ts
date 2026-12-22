@@ -19,6 +19,10 @@ import { type TerminalScrollDirection } from '#src/shared/terminal-scroll-model'
 
 const CLIENT_ROW_FORMAT = '#{client_tty}\t#{client_session}\t#{client_activity}'
 
+// The first session also starts the tmux server, which loads the whole
+// tmux.conf and its plugins.
+const CREATE_SESSION_TIMEOUT_MS = 30000
+
 const PANE_ROW_FORMAT = '#{session_name}\t#{window_activity}\t#{window_bell_flag}\t#{pane_pid}\t#{pane_dead}'
 
 const SESSION_ROW_FORMAT = '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_last_attached}'
@@ -50,6 +54,7 @@ export class TmuxService {
     const resolvedStartPath = startPath ?? (await this._toHomeStartPathIfExists({ instance }))
     const result = await this._toExecutor(instance).run(
       this._toNewSessionArgs({ name: resolvedName, startPath: resolvedStartPath }),
+      { timeoutMs: CREATE_SESSION_TIMEOUT_MS },
     )
 
     this._assertSuccess({ result })

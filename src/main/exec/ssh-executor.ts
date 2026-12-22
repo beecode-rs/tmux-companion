@@ -5,6 +5,8 @@ import { type IInstanceSshConfig } from '#src/shared/instance-model'
 
 const BACKGROUND_ONLY_CONNECTION_OPTIONS = ['-o', 'BatchMode=yes']
 
+const DEFAULT_TIMEOUT_MS = 15000
+
 const REMOTE_TMUX_SEARCH_PATH = [
   '/opt/homebrew/bin',
   '/opt/local/bin',
@@ -28,6 +30,10 @@ const SHARED_CONNECTION_OPTIONS = [
   'StrictHostKeyChecking=accept-new',
   '-o',
   'ConnectTimeout=10',
+  '-o',
+  'ServerAliveInterval=15',
+  '-o',
+  'ServerAliveCountMax=2',
 ]
 
 export class SshExecutor implements IExecutor {
@@ -47,11 +53,15 @@ export class SshExecutor implements IExecutor {
     return result.stdout
   }
 
-  run(args: string[]): Promise<IExecFileResult> {
-    return this.runCommand(this.toTmuxCommandWords({ args }))
+  run(args: string[], params?: { timeoutMs: number }): Promise<IExecFileResult> {
+    return this.runCommand(this.toTmuxCommandWords({ args }), params)
   }
 
-  runCommand(args: string[]): Promise<IExecFileResult> {
+  runCommand(
+    args: string[],
+    params: { timeoutMs: number } = { timeoutMs: DEFAULT_TIMEOUT_MS },
+  ): Promise<IExecFileResult> {
+    const { timeoutMs } = params
     const quotedWords = args.map((word) => {
       return shellQuoteUtil.toShellWord(word)
     })
@@ -59,6 +69,7 @@ export class SshExecutor implements IExecutor {
     return new ExecFileUtil().toResult({
       args: [...this.toConnectionOptions(), this.toTarget(), '--', ...quotedWords],
       file: 'ssh',
+      timeoutMs,
     })
   }
 

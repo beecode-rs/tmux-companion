@@ -44,6 +44,18 @@ export class SettingsRepo {
     return { ...this._defaultSettings, ...this._store.get('settings') }
   }
 
+  onInstancesChange(params: { callback: (instances: IInstance[]) => void }): () => void {
+    const { callback } = params
+
+    return this._store.onDidChange('instances', (newValue) => {
+      if (newValue === undefined) {
+        return
+      }
+
+      callback([...newValue])
+    })
+  }
+
   onSettingsChange(params: { callback: (settings: IAppSettings) => void }): () => void {
     return this._store.onDidChange('settings', (newValue) => {
       if (newValue === undefined) {

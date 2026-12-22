@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from 'react'
 
+import { type ActivityStore, activityStore } from '#src/renderer/src/business/service/activity-store'
 import { ApiClient } from '#src/renderer/src/business/service/api-client'
+import { type BlinkCapStore, blinkCapStore } from '#src/renderer/src/business/service/blink-cap-store'
+import { instancesPollService } from '#src/renderer/src/business/service/instances-poll-service'
 import { type SessionEventsMode } from '#src/shared/api-model'
 import { type IInstance } from '#src/shared/instance-model'
 import { type ISessionStatus } from '#src/shared/session-model'
@@ -10,7 +13,20 @@ import { terminalModeUtil } from '#src/shared/terminal-mode-util'
 
 const INSTANCES_POLL_INTERVAL_MS = 2000
 
-const SESSIONS_POLL_INTERVAL_MS = 2000
+const SESSIONS_TICK_INTERVAL_MS = 1000
+
+const TICK_TOLERANCE_MS = 100
+
+type IActivitySource = Pick<ActivityStore, 'getState' | 'subscribe'>
+
+type IBlinkCapSink = Pick<BlinkCapStore, 'forget' | 'observe'>
+
+interface IPollRecord {
+  appliedSequence: number
+  failureCount: number
+  lastRefreshedAtMs: number
+  pendingCount: number
+}
 
 export interface ISessionsSnapshot {
   events: SessionEventsMode
@@ -53,11 +69,14 @@ interface IInstancesStoreState {
   terminalMode: TerminalMode
 }
 
-class InstancesStore {
+export class InstancesStore {
   protected readonly _listeners = new Set<() => void>()
   protected _expandedInstanceIds: string[] | null = null
   protected _instancesIntervalId: ReturnType<typeof setInterval> | null = null
-  protected _lastSessionsRefreshAtMsByInstanceId = new Map<string, number>()
+  protected _isActive = true
+  protected _isOnBattery = false
+  protected _latestRefreshSequence = 0
+  protected readonly _pollRecordsByInstanceId = new Map<string, IPollRecord>()
   protected _polledInstanceIds = new Set<string>()
   protected _sessionsIntervalId: ReturnType<typeof setInterval> | null = null
   protected _state: IInstancesStoreState = {
@@ -72,9 +91,27 @@ class InstancesStore {
 
   protected _terminalController: IInstanceTerminalController | null = null
 
+  protected _unsubscribeActivity: (() => void) | undefined
+
   protected _unsubscribeSessionsChanged: (() => void) | null = null
 
   protected _unsubscribeSelectionChanged: (() => void) | null = null
+
+  protected readonly _activitySource: IActivitySource
+
+  protected readonly _blinkCap: IBlinkCapSink
+
+  constructor(
+    params: { activitySource: IActivitySource; blinkCap: IBlinkCapSink } = {
+      activitySource: activityStore,
+      blinkCap: blinkCapStore,
+    },
+  ) {
+    const { activitySource, blinkCap } = params
+
+    this._activitySource = activitySource
+    this._blinkCap = blinkCap
+  }
 
   readonly getSnapshot = (): IInstancesStoreState => {
     return this._state
@@ -97,20 +134,37 @@ class InstancesStore {
   }
 
   readonly refresh = async (params: { instanceId: string }): Promise<ISessionsSnapshot | null> => {
-    this._lastSessionsRefreshAtMsByInstanceId.set(params.instanceId, Date.now())
+    const { instanceId } = params
+    const record = this._toPollRecord({ instanceId })
+    const sequence = ++this._latestRefreshSequence
+
+    record.lastRefreshedAtMs = Date.now()
+    record.pendingCount += 1
 
     try {
       const response = await new ApiClient().listSessions({
-        instanceId: params.instanceId,
-        openSessionName: this._toOpenSessionName({ instanceId: params.instanceId }),
+        instanceId,
+        openSessionName: this._toOpenSessionName({ instanceId }),
       })
       const snapshot: ISessionsSnapshot = { events: response.events, sessions: response.sessions }
 
-      this._setSnapshot({ instanceId: params.instanceId, snapshot })
+      if (this._pollRecordsByInstanceId.get(instanceId) !== record || sequence < record.appliedSequence) {
+        return this._state.snapshotsByInstanceId[instanceId] ?? null
+      }
+
+      record.appliedSequence = sequence
+      record.failureCount = 0
+      this._setSnapshot({ instanceId, snapshot })
 
       return snapshot
     } catch {
+      if (sequence > record.appliedSequence) {
+        record.failureCount += 1
+      }
+
       return null
+    } finally {
+      record.pendingCount -= 1
     }
   }
 
@@ -129,6 +183,7 @@ class InstancesStore {
       const selectedInstanceId = this._toResolvedSelectedInstanceId({ instances })
       const snapshotsByInstanceId = this._toPrunedSnapshots({ instanceIds })
 
+      this._pruneInstanceBookkeeping({ instanceIds })
       this._setState({
         connectedInstanceIds: this._toPrunedConnectedInstanceIds({ instanceIds }),
         instances,
@@ -288,17 +343,140 @@ class InstancesStore {
 
   protected _pollSessions(): void {
     const nowMs = Date.now()
-    const dueInstanceIds = [...this._polledInstanceIds].filter((instanceId) => {
-      const lastRefreshedAtMs = this._lastSessionsRefreshAtMsByInstanceId.get(instanceId) ?? 0
 
-      return nowMs - lastRefreshedAtMs >= SESSIONS_POLL_INTERVAL_MS
+    this._polledInstanceIds.forEach((instanceId) => {
+      if (!this._isPollDue({ instanceId, nowMs })) {
+        return
+      }
+
+      void this.refresh({ instanceId })
+    })
+  }
+
+  protected _isPollDue(params: { instanceId: string; nowMs: number }): boolean {
+    const { instanceId, nowMs } = params
+    const record = this._toPollRecord({ instanceId })
+
+    if (record.pendingCount > 0) {
+      return false
+    }
+
+    const intervalMs = instancesPollService.resolvePollIntervalMs({
+      failureCount: record.failureCount,
+      isFast: this._isFastPolled({ instanceId }),
+      isOnBattery: this._isOnBattery,
     })
 
-    void Promise.all(
-      dueInstanceIds.map((instanceId) => {
+    return nowMs - record.lastRefreshedAtMs >= intervalMs - TICK_TOLERANCE_MS
+  }
+
+  protected _isFastPolled(params: { instanceId: string }): boolean {
+    const { instanceId } = params
+
+    if (this._expandedInstanceIds === null || this._state.selectedInstanceId === instanceId) {
+      return true
+    }
+
+    return this._expandedInstanceIds.includes(instanceId)
+  }
+
+  protected _toPollRecord(params: { instanceId: string }): IPollRecord {
+    const { instanceId } = params
+    const existingRecord = this._pollRecordsByInstanceId.get(instanceId)
+
+    if (existingRecord !== undefined) {
+      return existingRecord
+    }
+
+    const record: IPollRecord = { appliedSequence: 0, failureCount: 0, lastRefreshedAtMs: 0, pendingCount: 0 }
+
+    this._pollRecordsByInstanceId.set(instanceId, record)
+
+    return record
+  }
+
+  protected _pruneInstanceBookkeeping(params: { instanceIds: string[] }): void {
+    const { instanceIds } = params
+    const knownInstanceIds = new Set([
+      ...this._pollRecordsByInstanceId.keys(),
+      ...Object.keys(this._state.snapshotsByInstanceId),
+    ])
+
+    knownInstanceIds.forEach((instanceId) => {
+      if (instanceIds.includes(instanceId)) {
+        return
+      }
+
+      this._pollRecordsByInstanceId.delete(instanceId)
+      this._blinkCap.forget({ instanceId })
+    })
+  }
+
+  protected async _loadSessions(): Promise<void> {
+    await this.refreshInstances()
+    await Promise.all(
+      [...this._polledInstanceIds].map((instanceId) => {
         return this.refresh({ instanceId })
       }),
     )
+  }
+
+  protected readonly _handleActivityChange = (): void => {
+    const { isActive, isOnBattery } = this._activitySource.getState()
+    const isPreviouslyActive = this._isActive
+    const isPreviouslyOnBattery = this._isOnBattery
+
+    this._isActive = isActive
+    this._isOnBattery = isOnBattery
+
+    if (!isActive) {
+      this._clearIntervals()
+
+      return
+    }
+
+    if (!isPreviouslyActive) {
+      this._resetFailureCounts()
+      void this._loadSessions()
+      this._startIntervals()
+
+      return
+    }
+
+    if (isPreviouslyOnBattery !== isOnBattery) {
+      this._clearIntervals()
+      this._startIntervals()
+    }
+  }
+
+  protected _resetFailureCounts(): void {
+    this._pollRecordsByInstanceId.forEach((record) => {
+      record.failureCount = 0
+    })
+  }
+
+  protected _startIntervals(): void {
+    const factor = instancesPollService.resolveBatteryFactor({ isOnBattery: this._isOnBattery })
+
+    this._instancesIntervalId = setInterval(() => {
+      void this.refreshInstances()
+    }, INSTANCES_POLL_INTERVAL_MS * factor)
+
+    this._sessionsIntervalId = setInterval(() => {
+      this._pollSessions()
+    }, SESSIONS_TICK_INTERVAL_MS * factor)
+  }
+
+  protected _clearIntervals(): void {
+    if (this._instancesIntervalId !== null) {
+      clearInterval(this._instancesIntervalId)
+      this._instancesIntervalId = null
+    }
+
+    if (this._sessionsIntervalId !== null) {
+      clearInterval(this._sessionsIntervalId)
+      this._sessionsIntervalId = null
+    }
   }
 
   protected _rebuildPolledInstanceIds(): void {
@@ -310,14 +488,16 @@ class InstancesStore {
   }
 
   protected _setSnapshot(params: { instanceId: string; snapshot: ISessionsSnapshot }): void {
-    const previous = this._state.snapshotsByInstanceId[params.instanceId]
+    const { instanceId, snapshot } = params
+    const previous = this._state.snapshotsByInstanceId[instanceId]
 
-    if (previous !== undefined && this._isDeepEqual({ next: params.snapshot, previous })) {
+    if (previous !== undefined && this._isDeepEqual({ next: snapshot, previous })) {
       return
     }
 
+    this._blinkCap.observe({ instanceId, sessions: snapshot.sessions })
     this._setState({
-      snapshotsByInstanceId: { ...this._state.snapshotsByInstanceId, [params.instanceId]: params.snapshot },
+      snapshotsByInstanceId: { ...this._state.snapshotsByInstanceId, [instanceId]: snapshot },
     })
   }
 
@@ -335,9 +515,15 @@ class InstancesStore {
   }
 
   protected _startPolling(): void {
-    void this.refreshInstances()
+    this._unsubscribeActivity = this._activitySource.subscribe(this._handleActivityChange)
+
+    const { isActive, isOnBattery } = this._activitySource.getState()
+
+    this._isActive = isActive
+    this._isOnBattery = isOnBattery
+
+    void this._loadSessions()
     void this.refreshSettings()
-    this._pollSessions()
 
     this._unsubscribeSessionsChanged = window.tmuxCompanion.onSessionsChanged((instanceId: string) => {
       this._handleSessionsChanged({ instanceId })
@@ -347,25 +533,15 @@ class InstancesStore {
       this._handleSelectionChanged({ instanceId })
     })
 
-    this._instancesIntervalId = setInterval(() => {
-      void this.refreshInstances()
-    }, INSTANCES_POLL_INTERVAL_MS)
-
-    this._sessionsIntervalId = setInterval(() => {
-      this._pollSessions()
-    }, SESSIONS_POLL_INTERVAL_MS)
+    if (isActive) {
+      this._startIntervals()
+    }
   }
 
   protected _stopPolling(): void {
-    if (this._instancesIntervalId !== null) {
-      clearInterval(this._instancesIntervalId)
-      this._instancesIntervalId = null
-    }
-
-    if (this._sessionsIntervalId !== null) {
-      clearInterval(this._sessionsIntervalId)
-      this._sessionsIntervalId = null
-    }
+    this._unsubscribeActivity?.()
+    this._unsubscribeActivity = undefined
+    this._clearIntervals()
 
     if (this._unsubscribeSessionsChanged !== null) {
       this._unsubscribeSessionsChanged()

@@ -12,7 +12,7 @@ export class SshConnectionService {
   async detectRemoteEnv(params: { ssh: IInstanceSshConfig }): Promise<IDetectedEnv> {
     const result = await this._toDetectResult({ ssh: params.ssh })
 
-    if (result?.code !== 0) {
+    if (result.code !== 0) {
       return { detectedOs: 'unknown', detectedShell: 'unknown' }
     }
 
@@ -22,7 +22,7 @@ export class SshConnectionService {
   async testConnection(params: { ssh: IInstanceSshConfig }): Promise<ITestConnectionResponse> {
     const result = await this._toTestResult({ ssh: params.ssh })
 
-    if (result === null) {
+    if (result.isTimedOut === true) {
       throw new Error('Connection timed out')
     }
 
@@ -33,15 +33,12 @@ export class SshConnectionService {
     return { message: this._toSuccessMessage({ result }) }
   }
 
-  protected _toDetectResult(params: { ssh: IInstanceSshConfig }): Promise<IExecFileResult | null> {
-    const resultPromise = new SshExecutor({ ssh: params.ssh }).runCommand(shellHistoryUtil.toProbeCommandWords())
-    const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => {
-        resolve(null)
-      }, DETECT_REMOTE_ENV_TIMEOUT_MS)
-    })
+  protected _toDetectResult(params: { ssh: IInstanceSshConfig }): Promise<IExecFileResult> {
+    const { ssh } = params
 
-    return Promise.race([resultPromise, timeoutPromise])
+    return new SshExecutor({ ssh }).runCommand(shellHistoryUtil.toProbeCommandWords(), {
+      timeoutMs: DETECT_REMOTE_ENV_TIMEOUT_MS,
+    })
   }
 
   protected _toFailureMessage(params: { result: IExecFileResult }): string {
@@ -64,14 +61,9 @@ export class SshConnectionService {
     return `Connected (${tmuxVersion})`
   }
 
-  protected _toTestResult(params: { ssh: IInstanceSshConfig }): Promise<IExecFileResult | null> {
-    const resultPromise = new SshExecutor({ ssh: params.ssh }).run(['-V'])
-    const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => {
-        resolve(null)
-      }, TEST_CONNECTION_TIMEOUT_MS)
-    })
+  protected _toTestResult(params: { ssh: IInstanceSshConfig }): Promise<IExecFileResult> {
+    const { ssh } = params
 
-    return Promise.race([resultPromise, timeoutPromise])
+    return new SshExecutor({ ssh }).run(['-V'], { timeoutMs: TEST_CONNECTION_TIMEOUT_MS })
   }
 }

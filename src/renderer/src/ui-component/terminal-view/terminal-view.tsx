@@ -4,11 +4,14 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 
+import { activityStore } from '#src/renderer/src/business/service/activity-store'
 import { ApiClient } from '#src/renderer/src/business/service/api-client'
 import { type InstanceTerminalRequest, useInstances } from '#src/renderer/src/business/service/instances-store'
 import { terminalA11ySelectionUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-a11y-selection-util'
+import { terminalCacheUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-cache-util'
 import { terminalGlyphUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-glyph-util'
 import { terminalOsc52Util } from '#src/renderer/src/ui-component/terminal-view/terminal-osc52-util'
+import { terminalPollUtil } from '#src/renderer/src/ui-component/terminal-view/terminal-poll-util'
 import { TerminalScrollbar } from '#src/renderer/src/ui-component/terminal-view/terminal-scrollbar'
 import {
   type ISelectionReplayPoint,
@@ -16,6 +19,7 @@ import {
 } from '#src/renderer/src/ui-component/terminal-view/terminal-selection-replay-util'
 import { terminalUnicodeProvider } from '#src/renderer/src/ui-component/terminal-view/terminal-unicode-provider'
 import { type IGetThemeResponse } from '#src/shared/api-model'
+import { ptyCloseCodeConstant } from '#src/shared/pty-close-code-constant'
 import { type TerminalMode } from '#src/shared/terminal-mode-model'
 import {
   type IScrollStateFrame,
@@ -35,9 +39,13 @@ const PTY_UNKNOWN_INSTANCE_CLOSE_CODE = 4001
 
 const TERMINAL_BACKGROUND = '#111111'
 
+const TERMINAL_CACHE_LIMIT = 3
+
 const TERMINAL_MOUSE_REPORTING_MODES = [1000, 1002, 1003]
 
-const TERMINAL_SCROLLBACK = 5000
+const TERMINAL_REDRAW_RESTORE_DELAY_MS = 100
+
+const TERMINAL_SCROLLBACK_BY_MODE: Record<TerminalMode, number> = { machine: 5000, tmux: 1000 }
 
 const TERMINAL_SCROLL_FLUSH_MS = 30
 
@@ -47,9 +55,14 @@ const TERMINAL_SCROLL_STATE_INPUT_FOLLOWUP_MS = 150
 
 const TERMINAL_SCROLL_STATE_INPUT_MIN_INTERVAL_MS = 400
 
-const TERMINAL_SCROLL_STATE_POLL_MS = 200
+const TERMINAL_SCROLL_STATE_REQUEST_EXPIRY_MS = 20_000
 
-const TERMINAL_SCROLL_STATE_SLOW_POLL_MS = 1500
+const TERMINAL_SCROLL_STATE_INTERVALS = {
+  backoffBaseMs: 1500,
+  backoffMaxMs: 30_000,
+  batteryFactor: 2,
+  copyModeMs: 200,
+}
 
 const TERMINAL_SELECTION_DRAG_THRESHOLD_PX = 3
 
@@ -72,7 +85,10 @@ interface ITerminalScrollState {
   lastInputPollAt: number
   pendingDirection: TerminalScrollDirection
   pendingLines: number
+  pollDueAt: number
+  pollStep: number
   pollTimeoutId: ReturnType<typeof setTimeout> | null
+  requestSentAt: number | undefined
   scrollPosition: number
 }
 
@@ -82,6 +98,7 @@ interface ITerminalSession {
   instanceId: string
   isConnected: boolean
   isOpened: boolean
+  isRedrawPending: boolean
   lastError: string | null
   mode: TerminalMode
   scrollState: ITerminalScrollState
@@ -129,6 +146,21 @@ const applyTerminalSize = (params: { session: ITerminalSession }): void => {
 
   sendResizeFrame({ cols: dimensions.cols, rows: dimensions.rows, session: params.session })
   params.session.fitAddon.fit()
+  forcePendingRedraw({ cols: dimensions.cols, rows: dimensions.rows, session: params.session })
+}
+
+const forcePendingRedraw = (params: { cols: number; rows: number; session: ITerminalSession }): void => {
+  const { cols, rows, session } = params
+
+  if (!session.isRedrawPending || rows < 2 || session.webSocket?.readyState !== WebSocket.OPEN) {
+    return
+  }
+
+  session.isRedrawPending = false
+  sendResizeFrame({ cols, rows: rows - 1, session })
+  setTimeout(() => {
+    sendResizeFrame({ cols: session.terminal.cols, rows: session.terminal.rows, session })
+  }, TERMINAL_REDRAW_RESTORE_DELAY_MS)
 }
 
 const applySessionTheme = (params: { session: ITerminalSession; theme: IGetThemeResponse | null }): void => {
@@ -204,10 +236,38 @@ const applyScrollStateFrame = (params: {
     return
   }
 
+  const pollPlan = terminalPollUtil.toPollPlan({
+    intervals: TERMINAL_SCROLL_STATE_INTERVALS,
+    isOnBattery: activityStore.getState().isOnBattery,
+    next: scrollStateFrame,
+    previous: params.session.scrollState,
+    step: params.session.scrollState.pollStep,
+  })
+
+  clearScrollStateRequest({ session: params.session })
+  params.session.scrollState.pollStep = pollPlan.step
   params.session.scrollState.historySize = scrollStateFrame.historySize
   params.session.scrollState.isInCopyMode = scrollStateFrame.isInCopyMode
   params.session.scrollState.scrollPosition = scrollStateFrame.scrollPosition
   params.onScrollStateChange({ session: params.session })
+  scheduleScrollStatePoll({ delayMs: pollPlan.delayMs, session: params.session })
+}
+
+const canPollScrollState = (params: { session: ITerminalSession }): boolean => {
+  const { session } = params
+
+  return session.mode === 'tmux' && session.element.isConnected && activityStore.getState().isActive
+}
+
+const clearScrollStateRequest = (params: { session: ITerminalSession }): void => {
+  const { session } = params
+  const { pollDueAt, requestSentAt } = session.scrollState
+
+  if (requestSentAt !== undefined && pollDueAt >= requestSentAt + TERMINAL_SCROLL_STATE_REQUEST_EXPIRY_MS) {
+    stopScrollStatePoll({ session })
+  }
+
+  session.scrollState.requestSentAt = undefined
 }
 
 const connectTerminalSession = (params: {
@@ -241,6 +301,7 @@ const connectTerminalSession = (params: {
       // Lone regional indicator letters get a narrow ASCII substitute (see
       // terminal-glyph-util); everything else passes through untouched.
       params.session.terminal.write(terminalGlyphUtil.toRenderableText(event.data))
+      resetScrollStateBackoff({ session: params.session })
 
       return
     }
@@ -266,7 +327,6 @@ const connectTerminalSession = (params: {
       onScrollStateChange: params.onScrollStateChange,
       session: params.session,
     })
-    scheduleScrollStatePoll({ session: params.session })
   }
 
   webSocket.onopen = () => {
@@ -281,6 +341,7 @@ const connectTerminalSession = (params: {
 }
 
 const disconnectTerminalSession = (params: {
+  closeCode?: number
   onScrollStateChange: ITerminalScrollStateChangeHandler
   session: ITerminalSession
 }): void => {
@@ -294,9 +355,21 @@ const disconnectTerminalSession = (params: {
   webSocket.onclose = null
   webSocket.onmessage = null
   webSocket.onopen = null
-  webSocket.close()
+  webSocket.close(params.closeCode)
   resetTerminalScrollState({ onScrollStateChange: params.onScrollStateChange, session: params.session })
   clearA11ySelectionMirror({ session: params.session })
+}
+
+const disposeTerminalSession = (params: {
+  closeCode?: number
+  onScrollStateChange: ITerminalScrollStateChangeHandler
+  session: ITerminalSession
+}): void => {
+  const { closeCode, onScrollStateChange, session } = params
+
+  stopScrollStatePoll({ session })
+  disconnectTerminalSession({ closeCode, onScrollStateChange, session })
+  session.terminal.dispose()
 }
 
 const flushTerminalScroll = (params: { session: ITerminalSession }): void => {
@@ -320,9 +393,7 @@ const flushTerminalScroll = (params: { session: ITerminalSession }): void => {
     session: params.session,
   })
 
-  if (params.session.mode === 'tmux') {
-    queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_POLL_MS, session: params.session })
-  }
+  queueScrollStateFollowUp({ delayMs: TERMINAL_SCROLL_STATE_INTERVALS.copyModeMs, session: params.session })
 }
 
 const focusTerminalSession = (params: { session: ITerminalSession }): void => {
@@ -341,6 +412,12 @@ const isSessionReconnectable = (params: { session: ITerminalSession }): boolean 
   }
 
   return params.session.webSocket.readyState === WebSocket.CLOSED
+}
+
+const isSessionEvictable = (params: { session: ITerminalSession }): boolean => {
+  const { session } = params
+
+  return session.mode !== 'machine' || session.terminal.buffer.active.type !== 'alternate'
 }
 
 const isWheelLeftToTerminal = (params: { event: WheelEvent; session: ITerminalSession }): boolean => {
@@ -366,7 +443,7 @@ const isWheelLeftToTerminal = (params: { event: WheelEvent; session: ITerminalSe
 }
 
 const pollScrollState = (params: { session: ITerminalSession }): void => {
-  if (params.session.mode !== 'tmux' || !params.session.element.isConnected) {
+  if (!canPollScrollState({ session: params.session })) {
     return
   }
 
@@ -374,16 +451,44 @@ const pollScrollState = (params: { session: ITerminalSession }): void => {
     return
   }
 
+  const waitMs = terminalPollUtil.toRequestWaitMs({
+    expiryMs: TERMINAL_SCROLL_STATE_REQUEST_EXPIRY_MS,
+    nowMs: Date.now(),
+    sentAt: params.session.scrollState.requestSentAt,
+  })
+
+  if (waitMs > 0) {
+    queueScrollStatePoll({ delayMs: waitMs, session: params.session })
+
+    return
+  }
+
+  params.session.scrollState.requestSentAt = Date.now()
   sendGetScrollStateFrame({ session: params.session })
+  queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_REQUEST_EXPIRY_MS, session: params.session })
 }
 
 const queueScrollStatePoll = (params: { delayMs: number; session: ITerminalSession }): void => {
-  stopScrollStatePoll({ session: params.session })
+  const { delayMs, session } = params
 
-  params.session.scrollState.pollTimeoutId = setTimeout(() => {
-    params.session.scrollState.pollTimeoutId = null
-    pollScrollState({ session: params.session })
-  }, params.delayMs)
+  stopScrollStatePoll({ session })
+
+  if (!canPollScrollState({ session })) {
+    return
+  }
+
+  session.scrollState.pollDueAt = Date.now() + delayMs
+  session.scrollState.pollTimeoutId = setTimeout(() => {
+    session.scrollState.pollTimeoutId = null
+    pollScrollState({ session })
+  }, delayMs)
+}
+
+const queueScrollStateFollowUp = (params: { delayMs: number; session: ITerminalSession }): void => {
+  const { delayMs, session } = params
+
+  session.scrollState.pollStep = 0
+  queueScrollStatePoll({ delayMs, session })
 }
 
 const queueScrollStatePollAfterInput = (params: { session: ITerminalSession }): void => {
@@ -394,17 +499,19 @@ const queueScrollStatePollAfterInput = (params: { session: ITerminalSession }): 
   const scrollState = params.session.scrollState
 
   if (scrollState.isInCopyMode) {
-    queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_INPUT_FOLLOWUP_MS, session: params.session })
+    queueScrollStateFollowUp({ delayMs: TERMINAL_SCROLL_STATE_INPUT_FOLLOWUP_MS, session: params.session })
 
     return
   }
 
   if (Date.now() - scrollState.lastInputPollAt < TERMINAL_SCROLL_STATE_INPUT_MIN_INTERVAL_MS) {
+    resetScrollStateBackoff({ session: params.session })
+
     return
   }
 
   scrollState.lastInputPollAt = Date.now()
-  queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_INPUT_FOLLOWUP_MS, session: params.session })
+  queueScrollStateFollowUp({ delayMs: TERMINAL_SCROLL_STATE_INPUT_FOLLOWUP_MS, session: params.session })
 }
 
 const queueTerminalScroll = (params: { event: WheelEvent; session: ITerminalSession }): void => {
@@ -472,18 +579,39 @@ const resetTerminalScrollState = (params: {
 
   params.session.scrollState.historySize = 0
   params.session.scrollState.isInCopyMode = false
+  params.session.scrollState.requestSentAt = undefined
   params.session.scrollState.scrollPosition = 0
   params.onScrollStateChange({ session: params.session })
 }
 
-const scheduleScrollStatePoll = (params: { session: ITerminalSession }): void => {
-  if (params.session.scrollState.isInCopyMode) {
-    queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_POLL_MS, session: params.session })
+const resetScrollStateBackoff = (params: { session: ITerminalSession }): void => {
+  const { session } = params
+  const delayMs = terminalPollUtil.toBackoffDelayMs({
+    intervals: TERMINAL_SCROLL_STATE_INTERVALS,
+    isOnBattery: activityStore.getState().isOnBattery,
+    step: 0,
+  })
 
+  session.scrollState.pollStep = 1
+  scheduleScrollStatePoll({ delayMs, session })
+}
+
+const resumeScrollStatePoll = (params: { session: ITerminalSession }): void => {
+  const { session } = params
+
+  stopScrollStatePoll({ session })
+  session.scrollState.pollStep = 0
+  pollScrollState({ session })
+}
+
+const scheduleScrollStatePoll = (params: { delayMs: number; session: ITerminalSession }): void => {
+  const { delayMs, session } = params
+
+  if (session.scrollState.pollTimeoutId !== null && session.scrollState.pollDueAt <= Date.now() + delayMs) {
     return
   }
 
-  queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_SLOW_POLL_MS, session: params.session })
+  queueScrollStatePoll({ delayMs, session })
 }
 
 const scheduleTerminalFit = (params: { session: ITerminalSession }): void => {
@@ -621,6 +749,16 @@ const toCursorKeys = (params: { applicationCursorKeys: boolean }): TerminalCurso
   return 'normal'
 }
 
+const toEvictionCloseCode = (params: { mode: TerminalMode }): number | undefined => {
+  const { mode } = params
+
+  if (mode === 'tmux') {
+    return ptyCloseCodeConstant.eviction
+  }
+
+  return undefined
+}
+
 const toExitMessage = (params: { reason: string }): string => {
   const exitReason = toParsedExitReason({ reason: params.reason })
 
@@ -728,6 +866,7 @@ const toScrollbarSnapshot = (params: { session: ITerminalSession }): ITerminalSc
 
 const toTerminalSession = (params: {
   instanceId: string
+  isRedrawNeeded: boolean
   mode: TerminalMode
   onConnectedChange: (params: { instanceId: string; isConnected: boolean }) => void
   onScrollStateChange: ITerminalScrollStateChangeHandler
@@ -751,7 +890,7 @@ const toTerminalSession = (params: {
     // off-mac) forces xterm's own selection even in mouse mode, which feeds
     // the a11y selection mirror.
     macOptionClickForcesSelection: true,
-    scrollback: TERMINAL_SCROLLBACK,
+    scrollback: TERMINAL_SCROLLBACK_BY_MODE[params.mode],
     theme: { background: TERMINAL_BACKGROUND },
   })
   // xterm.js measures cells with its built-in Unicode 6 widths, but tmux lays
@@ -766,6 +905,7 @@ const toTerminalSession = (params: {
     instanceId: params.instanceId,
     isConnected: false,
     isOpened: false,
+    isRedrawPending: params.isRedrawNeeded,
     lastError: null,
     mode: params.mode,
     scrollState: {
@@ -777,7 +917,10 @@ const toTerminalSession = (params: {
       lastInputPollAt: 0,
       pendingDirection: 'up',
       pendingLines: 0,
+      pollDueAt: 0,
+      pollStep: 0,
       pollTimeoutId: null,
+      requestSentAt: undefined,
       scrollPosition: 0,
     },
     terminal,
@@ -791,6 +934,9 @@ const toTerminalSession = (params: {
   registerOsc52Handler({ session })
   terminal.attachCustomWheelEventHandler((event: WheelEvent) => {
     return isWheelLeftToTerminal({ event, session })
+  })
+  terminal.onResize(() => {
+    resetScrollStateBackoff({ session })
   })
   terminal.onData((data: string) => {
     sendTextInput({ data, session })
@@ -851,6 +997,9 @@ export const TerminalView = (props: {
   })
   const [theme, setTheme] = useState<IGetThemeResponse | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const evictedSessionKeysRef = useRef<Set<string>>(new Set())
+  const isLastActiveRef = useRef(true)
+  const machineExitWatchersRef = useRef<Map<string, { instanceId: string; webSocket: WebSocket }>>(new Map())
   const isSelectionDragActiveRef = useRef(false)
   const selectionPressPointRef = useRef<{ x: number; y: number } | null>(null)
   const sessionKeyRef = useRef<string | null>(null)
@@ -935,21 +1084,78 @@ export const TerminalView = (props: {
     [setInstanceConnected],
   )
 
+  const closeMachineExitWatcher = useCallback((params: { sessionKey: string }): void => {
+    const { sessionKey } = params
+    const watcher = machineExitWatchersRef.current.get(sessionKey)
+
+    if (watcher === undefined) {
+      return
+    }
+
+    machineExitWatchersRef.current.delete(sessionKey)
+    watcher.webSocket.onclose = null
+    watcher.webSocket.close()
+  }, [])
+
+  const reportDisconnectedIfUnused = useCallback(
+    (params: { instanceId: string }): void => {
+      const { instanceId } = params
+      const isStillConnected = [...sessionsRef.current.values()].some((session) => {
+        return session.instanceId === instanceId && session.isConnected
+      })
+      const hasWatchedShell = [...machineExitWatchersRef.current.values()].some((watcher) => {
+        return watcher.instanceId === instanceId
+      })
+
+      if (!isStillConnected && !hasWatchedShell) {
+        handleConnectedChange({ instanceId, isConnected: false })
+      }
+    },
+    [handleConnectedChange],
+  )
+
+  const watchMachineShellExit = useCallback(
+    (params: { session: ITerminalSession; sessionKey: string }): void => {
+      const { session, sessionKey } = params
+      const { instanceId, mode, webSocket } = session
+
+      if (mode !== 'machine' || webSocket?.readyState !== WebSocket.OPEN) {
+        return
+      }
+
+      session.webSocket = null
+      webSocket.onmessage = null
+      webSocket.onopen = null
+      webSocket.onclose = () => {
+        machineExitWatchersRef.current.delete(sessionKey)
+        reportDisconnectedIfUnused({ instanceId })
+      }
+      machineExitWatchersRef.current.set(sessionKey, { instanceId, webSocket })
+    },
+    [reportDisconnectedIfUnused],
+  )
+
   useEffect(() => {
     return () => {
+      machineExitWatchersRef.current.forEach((_watcher, sessionKey) => {
+        closeMachineExitWatcher({ sessionKey })
+      })
       sessionsRef.current.forEach((session) => {
-        stopScrollStatePoll({ session })
-        disconnectTerminalSession({ onScrollStateChange: handleScrollStateChange, session })
-        session.terminal.dispose()
+        disposeTerminalSession({ onScrollStateChange: handleScrollStateChange, session })
       })
 
       sessionsRef.current.clear()
     }
-  }, [handleScrollStateChange])
+  }, [closeMachineExitWatcher, handleScrollStateChange])
 
   useEffect(() => {
     const unregisterTerminalController = registerTerminalController(
       (params: { instanceId: string; request: InstanceTerminalRequest }) => {
+        machineExitWatchersRef.current.forEach((watcher, sessionKey) => {
+          if (watcher.instanceId === params.instanceId) {
+            closeMachineExitWatcher({ sessionKey })
+          }
+        })
         sessionsRef.current.forEach((session, sessionKey) => {
           if (session.instanceId !== params.instanceId) {
             return
@@ -957,13 +1163,16 @@ export const TerminalView = (props: {
 
           session.isConnected = false
           session.lastError = 'Disconnected'
-          stopScrollStatePoll({ session })
-          disconnectTerminalSession({ onScrollStateChange: handleScrollStateChange, session })
 
           if (params.request === 'dispose') {
             sessionsRef.current.delete(sessionKey)
-            session.terminal.dispose()
+            disposeTerminalSession({ onScrollStateChange: handleScrollStateChange, session })
+
+            return
           }
+
+          stopScrollStatePoll({ session })
+          disconnectTerminalSession({ onScrollStateChange: handleScrollStateChange, session })
         })
 
         handleStateChange()
@@ -971,7 +1180,58 @@ export const TerminalView = (props: {
     )
 
     return unregisterTerminalController
-  }, [handleScrollStateChange, handleStateChange, registerTerminalController])
+  }, [closeMachineExitWatcher, handleScrollStateChange, handleStateChange, registerTerminalController])
+
+  const evictSession = useCallback(
+    (params: { sessionKey: string }): void => {
+      const { sessionKey } = params
+      const session = sessionsRef.current.get(sessionKey)
+
+      if (session === undefined) {
+        return
+      }
+
+      sessionsRef.current.delete(sessionKey)
+      evictedSessionKeysRef.current.add(sessionKey)
+      watchMachineShellExit({ session, sessionKey })
+      disposeTerminalSession({
+        closeCode: toEvictionCloseCode({ mode: session.mode }),
+        onScrollStateChange: handleScrollStateChange,
+        session,
+      })
+
+      reportDisconnectedIfUnused({ instanceId: session.instanceId })
+    },
+    [handleScrollStateChange, reportDisconnectedIfUnused, watchMachineShellExit],
+  )
+
+  useEffect(() => {
+    isLastActiveRef.current = activityStore.getState().isActive
+
+    return activityStore.subscribe(() => {
+      const { isActive } = activityStore.getState()
+
+      if (isActive === isLastActiveRef.current) {
+        return
+      }
+
+      isLastActiveRef.current = isActive
+
+      if (!isActive) {
+        sessionsRef.current.forEach((session) => {
+          stopScrollStatePoll({ session })
+        })
+
+        return
+      }
+
+      const session = sessionsRef.current.get(sessionKeyRef.current ?? '')
+
+      if (session !== undefined) {
+        resumeScrollStatePoll({ session })
+      }
+    })
+  }, [])
 
   useEffect(() => {
     const container = containerRef.current
@@ -982,10 +1242,14 @@ export const TerminalView = (props: {
 
     const sessionKey = toSessionKey({ instanceId, mode })
     const knownSession = sessionsRef.current.get(sessionKey)
+
+    closeMachineExitWatcher({ sessionKey })
+
     const session =
       knownSession ??
       toTerminalSession({
         instanceId,
+        isRedrawNeeded: evictedSessionKeysRef.current.delete(sessionKey) && mode === 'machine',
         mode,
         onConnectedChange: handleConnectedChange,
         onScrollStateChange: handleScrollStateChange,
@@ -993,6 +1257,7 @@ export const TerminalView = (props: {
         onTmuxExit: handleTmuxExit,
       })
 
+    sessionsRef.current.delete(sessionKey)
     sessionsRef.current.set(sessionKey, session)
     container.replaceChildren(session.element)
 
@@ -1005,6 +1270,17 @@ export const TerminalView = (props: {
     applyTerminalSize({ session })
     scheduleTerminalFit({ session })
     focusTerminalSession({ session })
+    terminalCacheUtil
+      .toEvictionKeys({
+        displayedKey: sessionKey,
+        entries: [...sessionsRef.current].map(([key, cachedSession]) => {
+          return { isEvictable: isSessionEvictable({ session: cachedSession }), key }
+        }),
+        limit: TERMINAL_CACHE_LIMIT,
+      })
+      .forEach((evictionKey) => {
+        evictSession({ sessionKey: evictionKey })
+      })
 
     const handleSelectionPressStart = (event: MouseEvent): void => {
       if (event.button !== 0) {
@@ -1094,9 +1370,7 @@ export const TerminalView = (props: {
     setSnapshot(toConnectionSnapshot({ session }))
     setScrollbarSnapshot(toScrollbarSnapshot({ session }))
 
-    if (session.mode === 'tmux' && session.isConnected) {
-      queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_SLOW_POLL_MS, session })
-    }
+    resetScrollStateBackoff({ session })
 
     return () => {
       stopScrollStatePoll({ session })
@@ -1107,7 +1381,17 @@ export const TerminalView = (props: {
       isSelectionDragActiveRef.current = false
       session.element.remove()
     }
-  }, [attachEpoch, handleConnectedChange, handleScrollStateChange, handleStateChange, handleTmuxExit, instanceId, mode])
+  }, [
+    attachEpoch,
+    closeMachineExitWatcher,
+    evictSession,
+    handleConnectedChange,
+    handleScrollStateChange,
+    handleStateChange,
+    handleTmuxExit,
+    instanceId,
+    mode,
+  ])
 
   useEffect(() => {
     const container = containerRef.current
@@ -1188,7 +1472,7 @@ export const TerminalView = (props: {
       return
     }
 
-    queueScrollStatePoll({ delayMs: TERMINAL_SCROLL_STATE_POLL_MS, session })
+    queueScrollStateFollowUp({ delayMs: TERMINAL_SCROLL_STATE_INTERVALS.copyModeMs, session })
   }
 
   const resolveOverlayMessage = (): string => {

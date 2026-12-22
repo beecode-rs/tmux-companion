@@ -34,6 +34,10 @@ const DEFAULT_COLS = 80
 
 const DEFAULT_ROWS = 24
 
+const ATTACHED_SESSION_LOOKUP_TIMEOUT_MS = 3000
+
+const PENDING_OUTPUT_MAX_BYTES = 256 * 1024
+
 const SESSION_ATTACH_MAX_ATTEMPTS = 3
 
 const SESSION_ATTACH_RETRY_DELAY_MS = 600
@@ -56,6 +60,7 @@ interface IPtyEntry {
   exitReason: IPtyExitReason | null
   lastOsc52Text: string | null
   osc52Seq: number
+  pendingOutput: string[] | undefined
   pty: IPty
   selectionBaseline: IPtySelectionBaseline | null
   startName: string
@@ -253,6 +258,7 @@ export class PtyService {
     const listenerSets = this._toListenerSets({ key: this._toKey(params) })
 
     listenerSets.dataCallbacks.add(params.callback)
+    this._replayPendingOutput({ callback: params.callback, key: this._toKey(params) })
 
     return () => {
       listenerSets.dataCallbacks.delete(params.callback)
@@ -343,6 +349,23 @@ export class PtyService {
     })
 
     await this._executeScrollPlan({ clientTty, instance, instanceId: params.instanceId, plan })
+  }
+
+  async saveAttachedSession(params: { instanceId: string }): Promise<void> {
+    const { instanceId } = params
+
+    try {
+      const sessionName = await Promise.race([
+        this._readAttachedSessionName({ instanceId }),
+        this._delay({ durationMs: ATTACHED_SESSION_LOOKUP_TIMEOUT_MS }),
+      ])
+
+      if (typeof sessionName === 'string') {
+        this._settingsRepo.setLastSession({ fullSessionName: sessionName, instanceId })
+      }
+    } catch {
+      return
+    }
   }
 
   async switchAttachedClient(params: { instance: IInstance; name: string }): Promise<void> {
@@ -480,13 +503,89 @@ export class PtyService {
   }
 
   protected _dispatchData(params: { data: string; key: string; pty: IPty }): void {
-    if (this._ptys.get(params.key)?.pty !== params.pty) {
+    const { data, key, pty } = params
+    const entry = this._ptys.get(key)
+
+    if (entry?.pty !== pty) {
       return
     }
 
-    this._listeners.get(params.key)?.dataCallbacks.forEach((callback) => {
-      callback(params.data)
+    const callbacks = this._listeners.get(key)?.dataCallbacks
+
+    if (callbacks === undefined || callbacks.size === 0) {
+      this._bufferPendingOutput({ data, entry })
+
+      return
+    }
+
+    entry.pendingOutput = undefined
+    callbacks.forEach((callback) => {
+      callback(data)
     })
+  }
+
+  protected _bufferPendingOutput(params: { data: string; entry: IPtyEntry }): void {
+    const { data, entry } = params
+
+    if (entry.pendingOutput === undefined) {
+      return
+    }
+
+    entry.pendingOutput = this._toCappedOutput({ chunks: [...entry.pendingOutput, data] })
+  }
+
+  protected _replayPendingOutput(params: { callback: IPtyDataCallback; key: string }): void {
+    const { callback, key } = params
+    const entry = this._ptys.get(key)
+
+    if (entry?.pendingOutput === undefined) {
+      return
+    }
+
+    const chunks = entry.pendingOutput
+
+    entry.pendingOutput = undefined
+    chunks.forEach((chunk) => {
+      callback(chunk)
+    })
+  }
+
+  protected _toCappedOutput(params: { chunks: string[] }): string[] {
+    const { chunks } = params
+    const totalBytes = chunks.reduce((total, chunk) => {
+      return total + Buffer.byteLength(chunk)
+    }, 0)
+
+    if (totalBytes <= PENDING_OUTPUT_MAX_BYTES) {
+      return chunks
+    }
+
+    return this._toCappedOutput({ chunks: chunks.slice(1) })
+  }
+
+  protected async _readAttachedSessionName(params: { instanceId: string }): Promise<string | undefined> {
+    const { instanceId } = params
+    const key = this._toTmuxKey({ instanceId })
+    const entry = this._ptys.get(key)
+    const clientTty = entry?.clientTty ?? null
+
+    if (clientTty === null) {
+      return undefined
+    }
+
+    const instance = this._toInstance({ instanceId })
+    const clientRows = await this._tmuxService.listClients({ instance })
+
+    // The system hands the tty of a dead client to the next one, so the row
+    // may already describe another instance. A session the app picked while the
+    // lookup ran is newer than the row.
+    if (this._ptys.get(key) !== entry || this._toInstance({ instanceId }).lastSession !== instance.lastSession) {
+      return undefined
+    }
+
+    return clientRows.find((row) => {
+      return row.tty === clientTty
+    })?.session
   }
 
   protected async _executeScrollPlan(params: {
@@ -734,6 +833,7 @@ export class PtyService {
       exitReason: null,
       lastOsc52Text: null,
       osc52Seq: 0,
+      pendingOutput: [],
       pty,
       selectionBaseline: null,
       startName: params.startName,

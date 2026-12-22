@@ -1,0 +1,162 @@
+subject: terminalPollUtil
+module: ./terminal-poll-util.js
+subjectType: function
+methods:
+  toBackoffDelayMs:
+    terms:
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 0
+        result: 1500
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 1
+        result: 3000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 2
+        result: 6000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 3
+        result: 12000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 4
+        result: 24000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 5
+        result: 30000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            step: 40
+        result: 30000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            step: 0
+        result: 3000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            step: 1
+        result: 6000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            step: 3
+        result: 24000
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            step: 4
+        result: 30000
+  toPollPlan:
+    terms:
+      # Unchanged frame: use the current step and advance.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 2
+        result:
+          delayMs: 6000
+          step: 3
+      # Unchanged right after a follow-up poll starts at the base delay.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 0
+        result:
+          delayMs: 1500
+          step: 1
+      # Changed history resets the backoff.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 11, isInCopyMode: false, scrollPosition: 0 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 4
+        result:
+          delayMs: 1500
+          step: 1
+      # Changed scroll position resets the backoff.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 10, isInCopyMode: false, scrollPosition: 3 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 4
+        result:
+          delayMs: 1500
+          step: 1
+      # Leaving copy mode counts as a change.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            previous: { historySize: 10, isInCopyMode: true, scrollPosition: 0 }
+            step: 4
+        result:
+          delayMs: 1500
+          step: 1
+      # Copy mode keeps the fast poll, even unchanged.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: false
+            next: { historySize: 10, isInCopyMode: true, scrollPosition: 5 }
+            previous: { historySize: 10, isInCopyMode: true, scrollPosition: 5 }
+            step: 3
+        result:
+          delayMs: 200
+          step: 0
+      # Battery never slows copy mode.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            next: { historySize: 10, isInCopyMode: true, scrollPosition: 5 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 3
+        result:
+          delayMs: 200
+          step: 0
+      # Battery doubles the backoff.
+      - params:
+          - intervals: { backoffBaseMs: 1500, backoffMaxMs: 30000, batteryFactor: 2, copyModeMs: 200 }
+            isOnBattery: true
+            next: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            previous: { historySize: 10, isInCopyMode: false, scrollPosition: 0 }
+            step: 1
+        result:
+          delayMs: 6000
+          step: 2
+  toRequestWaitMs:
+    terms:
+      # Nothing in flight: send now.
+      - params:
+          - expiryMs: 20000
+            nowMs: 50000
+        result: 0
+      # A request in flight: wait for the rest of the expiry.
+      - params:
+          - expiryMs: 20000
+            nowMs: 50000
+            sentAt: 45000
+        result: 15000
+      # A lost response expires.
+      - params:
+          - expiryMs: 20000
+            nowMs: 90000
+            sentAt: 45000
+        result: 0

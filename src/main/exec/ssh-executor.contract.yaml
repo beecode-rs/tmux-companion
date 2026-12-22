@@ -1,0 +1,63 @@
+subject: SshExecutor
+module: ./ssh-executor.js
+subjectType: class
+constructor:
+  terms:
+    - params:
+        - ssh:
+            host: host.io
+      result:
+        _ssh:
+          host: host.io
+methods:
+  toConnectionOptions:
+    terms:
+      # Background commands: keepalive options plus BatchMode.
+      - constructorParams:
+          - ssh:
+              host: host.io
+        params: []
+        result:
+          - -o
+          - ControlMaster=auto
+          - -o
+          - ControlPath=~/.ssh/cm-%C
+          - -o
+          - ControlPersist=10m
+          - -o
+          - StrictHostKeyChecking=accept-new
+          - -o
+          - ConnectTimeout=10
+          - -o
+          - ServerAliveInterval=15
+          - -o
+          - ServerAliveCountMax=2
+          - -o
+          - BatchMode=yes
+      # Interactive commands keep the keepalive options and drop BatchMode.
+      - constructorParams:
+          - ssh:
+              host: host.io
+              identityFile: /tmp/key
+              port: 2222
+        params:
+          - isInteractive: true
+        result:
+          - -o
+          - ControlMaster=auto
+          - -o
+          - ControlPath=~/.ssh/cm-%C
+          - -o
+          - ControlPersist=10m
+          - -o
+          - StrictHostKeyChecking=accept-new
+          - -o
+          - ConnectTimeout=10
+          - -o
+          - ServerAliveInterval=15
+          - -o
+          - ServerAliveCountMax=2
+          - -p
+          - '2222'
+          - -i
+          - /tmp/key

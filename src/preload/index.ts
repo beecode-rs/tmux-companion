@@ -1,6 +1,12 @@
 import { type IpcRendererEvent, contextBridge, ipcRenderer, shell } from 'electron'
 
+import { type IPowerState } from '#src/shared/power-state-model'
+
+const GET_POWER_STATE_CHANNEL = 'app:getPowerState'
+
 const GET_VERSION_CHANNEL = 'app:getVersion'
+
+const POWER_STATE_CHANGED_CHANNEL = 'app:powerStateChanged'
 
 const SELECTED_INSTANCE_CHANNEL = 'app:setSelectedInstance'
 
@@ -20,8 +26,22 @@ const serverInfo = ipcRenderer.sendSync(SERVER_INFO_CHANNEL) as
 
 contextBridge.exposeInMainWorld('tmuxCompanion', {
   electronVersion: process.versions.electron,
+  getPowerState: (): IPowerState => {
+    return ipcRenderer.sendSync(GET_POWER_STATE_CHANNEL) as IPowerState
+  },
   getVersion: (): Promise<string> => {
     return ipcRenderer.invoke(GET_VERSION_CHANNEL)
+  },
+  onPowerStateChanged: (callback: (powerState: IPowerState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, powerState: IPowerState): void => {
+      callback(powerState)
+    }
+
+    ipcRenderer.on(POWER_STATE_CHANGED_CHANNEL, listener)
+
+    return () => {
+      ipcRenderer.removeListener(POWER_STATE_CHANGED_CHANNEL, listener)
+    }
   },
   onSelectionChanged: (callback: (instanceId: string) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, instanceId: unknown): void => {

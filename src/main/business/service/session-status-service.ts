@@ -17,6 +17,7 @@ interface ISessionActivity {
   bellAtMs: number | undefined
   hasBell: boolean
   isFinished: boolean
+  isOpen: boolean
   isWorking: boolean
   outputChangedAtMs: number
   outputReportedAtMs: number
@@ -96,6 +97,19 @@ export class SessionStatusService {
     return params.nowAtMs - params.activity.bellAtMs < params.pulseMs
   }
 
+  protected _hasUnwatchedOutput(params: {
+    previousActivity: ISessionActivity | undefined
+    session: ISessionInfo
+  }): boolean {
+    const { previousActivity, session } = params
+
+    if (previousActivity === undefined || previousActivity.isOpen) {
+      return false
+    }
+
+    return session.lastOutputAtMs > previousActivity.outputReportedAtMs
+  }
+
   protected _isRunning(params: { parentPids: Set<number>; session: ISessionInfo }): boolean {
     return params.session.panePids.some((panePid) => {
       return params.parentPids.has(panePid)
@@ -116,7 +130,8 @@ export class SessionStatusService {
     return {
       bellAtMs: this._toBellAtMs({ nowAtMs, previousActivity, session }),
       hasBell: session.hasBell,
-      isFinished: this._toIsFinished({ isOpen, isWorking, outputChangedAtMs, previousActivity }),
+      isFinished: this._toIsFinished({ isOpen, isWorking, outputChangedAtMs, previousActivity, session }),
+      isOpen,
       isWorking,
       outputChangedAtMs,
       outputReportedAtMs: session.lastOutputAtMs,
@@ -147,15 +162,16 @@ export class SessionStatusService {
     isWorking: boolean
     outputChangedAtMs: number
     previousActivity: ISessionActivity | undefined
+    session: ISessionInfo
   }): boolean {
-    const { isOpen, isWorking, outputChangedAtMs, previousActivity } = params
+    const { isOpen, isWorking, outputChangedAtMs, previousActivity, session } = params
 
     if (isOpen || isWorking) {
       return false
     }
 
     if (previousActivity?.isWorking !== true) {
-      return previousActivity?.isFinished ?? false
+      return this._hasUnwatchedOutput({ previousActivity, session }) || (previousActivity?.isFinished ?? false)
     }
 
     return outputChangedAtMs - (previousActivity.workingSinceAtMs ?? outputChangedAtMs) >= MIN_WORKING_MS

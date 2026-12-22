@@ -1,0 +1,71 @@
+subject: terminalCacheUtil
+module: ./terminal-cache-util.js
+subjectType: function
+methods:
+  toEvictionKeys:
+    terms:
+      # At the limit nothing is evicted.
+      - params:
+          - displayedKey: c
+            entries:
+              - { isEvictable: true, key: a }
+              - { isEvictable: true, key: b }
+              - { isEvictable: true, key: c }
+            limit: 3
+        result: []
+      # One over the limit evicts the oldest.
+      - params:
+          - displayedKey: d
+            entries:
+              - { isEvictable: true, key: a }
+              - { isEvictable: true, key: b }
+              - { isEvictable: true, key: c }
+              - { isEvictable: true, key: d }
+            limit: 3
+        result:
+          - a
+      # Several over the limit evicts oldest first.
+      - params:
+          - displayedKey: e
+            entries:
+              - { isEvictable: true, key: a }
+              - { isEvictable: true, key: b }
+              - { isEvictable: true, key: c }
+              - { isEvictable: true, key: d }
+              - { isEvictable: true, key: e }
+            limit: 3
+        result:
+          - a
+          - b
+      # The displayed key is never evicted, even when oldest.
+      - params:
+          - displayedKey: a
+            entries:
+              - { isEvictable: true, key: a }
+              - { isEvictable: true, key: b }
+              - { isEvictable: true, key: c }
+              - { isEvictable: true, key: d }
+            limit: 3
+        result:
+          - b
+      # A protected session is skipped for the next oldest.
+      - params:
+          - displayedKey: d
+            entries:
+              - { isEvictable: false, key: a }
+              - { isEvictable: true, key: b }
+              - { isEvictable: true, key: c }
+              - { isEvictable: true, key: d }
+            limit: 3
+        result:
+          - b
+      # With only protected candidates the cache exceeds the limit.
+      - params:
+          - displayedKey: d
+            entries:
+              - { isEvictable: false, key: a }
+              - { isEvictable: false, key: b }
+              - { isEvictable: false, key: c }
+              - { isEvictable: true, key: d }
+            limit: 3
+        result: []

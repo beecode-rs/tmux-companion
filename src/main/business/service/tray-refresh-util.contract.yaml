@@ -1,0 +1,92 @@
+subject: trayRefreshUtil
+module: ./tray-refresh-util.js
+subjectType: function
+
+methods:
+  isSessionQueryNeeded:
+    terms:
+      # A requested instance is always queried.
+      - params:
+          - cachedSessions: []
+            isHealthy: true
+            isQueryRequested: true
+            isSafetyRefresh: false
+        result: true
+      # Nothing cached yet.
+      - params:
+          - isHealthy: true
+            isQueryRequested: false
+            isSafetyRefresh: false
+        result: true
+      # An event for another instance reuses the cache, even when unhealthy.
+      - params:
+          - cachedSessions: []
+            isHealthy: false
+            isQueryRequested: false
+            isSafetyRefresh: false
+        result: false
+      - params:
+          - cachedSessions: []
+            isHealthy: true
+            isQueryRequested: false
+            isSafetyRefresh: true
+        result: false
+      - params:
+          - cachedSessions: []
+            isHealthy: false
+            isQueryRequested: false
+            isSafetyRefresh: true
+        result: true
+      # A failed query is not a known session list.
+      - params:
+          - cachedSessions: null
+            isHealthy: true
+            isQueryRequested: false
+            isSafetyRefresh: true
+        result: true
+
+  toConnectionKey:
+    terms:
+      - params:
+          - instance:
+              id: local
+              label: Local
+              type: local
+        result: '["local",null]'
+      - params:
+          - instance:
+              id: box
+              label: Box
+              lastSession: main
+              ssh:
+                host: host.io
+              type: ssh
+        result: '["ssh",{"host":"host.io"}]'
+
+  toMenuSignature:
+    terms:
+      - params:
+          - instanceSessions: []
+        result: '[]'
+      # Only session names count, other session fields do not.
+      - params:
+          - instanceSessions:
+              - instance:
+                  id: local
+                sessions:
+                  - name: main
+                    windows: 3
+        result: '[{"instance":{"id":"local"},"sessionNames":["main"]}]'
+      - params:
+          - instanceSessions:
+              - instance:
+                  id: local
+                sessions: []
+        result: '[{"instance":{"id":"local"},"sessionNames":[]}]'
+      # The unavailable state differs from the empty one.
+      - params:
+          - instanceSessions:
+              - instance:
+                  id: local
+                sessions: null
+        result: '[{"instance":{"id":"local"}}]'

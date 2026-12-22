@@ -4,7 +4,6 @@ import { type SettingsRepo } from '#src/main/business/repo/settings-repo'
 import { tmuxParseUtil } from '#src/main/business/service/tmux-parse-util'
 import { type TmuxService } from '#src/main/business/service/tmux-service'
 import { SshExecutor } from '#src/main/exec/ssh-executor'
-import { LoginPathUtil } from '#src/main/util/login-path-util'
 import { shellQuoteUtil } from '#src/main/util/shell-quote-util'
 import { type IInstance } from '#src/shared/instance-model'
 
@@ -20,6 +19,7 @@ export type IControlRefreshCallback = (instanceId: string) => void
 
 interface IControlEntry {
   backoffMs: number
+  isRefreshOwed: boolean
   isStopped: boolean
   proc: ChildProcess | null
   reconnectTimeoutId: ReturnType<typeof setTimeout> | null
@@ -36,8 +36,6 @@ export class ControlModeService {
   protected readonly _entries = new Map<string, IControlEntry>()
 
   protected readonly _listeners = new Set<IControlRefreshCallback>()
-
-  protected readonly _loginPathUtil: LoginPathUtil = new LoginPathUtil()
 
   protected readonly _outputBuffers = new Map<string, string>()
 
@@ -68,6 +66,23 @@ export class ControlModeService {
     }
   }
 
+  restartUnhealthy(): void {
+    this._entries.forEach((entry, instanceId) => {
+      if (entry.isStopped || this.isHealthy({ instanceId })) {
+        return
+      }
+
+      entry.backoffMs = CONTROL_BACKOFF_INITIAL_MS
+
+      if (entry.reconnectTimeoutId === null) {
+        return
+      }
+
+      this._clearReconnectTimer({ entry })
+      void this._connect({ entry, instanceId })
+    })
+  }
+
   start(params: { instanceId: string }): void {
     const existingEntry = this._entries.get(params.instanceId)
 
@@ -77,6 +92,7 @@ export class ControlModeService {
 
     const entry: IControlEntry = {
       backoffMs: CONTROL_BACKOFF_INITIAL_MS,
+      isRefreshOwed: false,
       isStopped: false,
       proc: null,
       reconnectTimeoutId: null,
@@ -132,7 +148,7 @@ export class ControlModeService {
   protected async _connect(params: { entry: IControlEntry; instanceId: string }): Promise<void> {
     try {
       const instance = this._toInstance({ instanceId: params.instanceId })
-      const [spawnParams, path] = await Promise.all([this._toSpawnParams({ instance }), this._loginPathUtil.resolve()])
+      const spawnParams = await this._toSpawnParams({ instance })
 
       if (params.entry.isStopped || this._entries.get(params.instanceId) !== params.entry) {
         return
@@ -144,7 +160,7 @@ export class ControlModeService {
         return
       }
 
-      this._spawn({ entry: params.entry, instanceId: params.instanceId, path, spawnParams })
+      this._spawn({ entry: params.entry, instanceId: params.instanceId, spawnParams })
     } catch {
       this._scheduleReconnect({ entry: params.entry, instanceId: params.instanceId })
     }
@@ -167,7 +183,7 @@ export class ControlModeService {
     this._outputBuffers.set(params.instanceId, remainder)
 
     if (hasRefreshNotification) {
-      this._scheduleRefresh({ instanceId: params.instanceId })
+      this._scheduleOwedRefresh({ instanceId: params.instanceId })
     }
   }
 
@@ -190,6 +206,11 @@ export class ControlModeService {
 
     if (livedMs >= CONTROL_LIVE_RESET_MS) {
       entry.backoffMs = CONTROL_BACKOFF_INITIAL_MS
+      entry.isRefreshOwed = true
+    }
+
+    if (entry.isRefreshOwed) {
+      this._scheduleOwedRefresh({ instanceId: params.instanceId })
     }
 
     this._scheduleReconnect({ entry, instanceId: params.instanceId })
@@ -210,6 +231,18 @@ export class ControlModeService {
     }, delayMs)
   }
 
+  protected _scheduleOwedRefresh(params: { instanceId: string }): void {
+    const { instanceId } = params
+    const entry = this._entries.get(instanceId)
+
+    if (entry === undefined) {
+      return
+    }
+
+    entry.isRefreshOwed = true
+    this._scheduleRefresh({ instanceId })
+  }
+
   protected _scheduleRefresh(params: { instanceId: string }): void {
     const entry = this._entries.get(params.instanceId)
 
@@ -223,18 +256,13 @@ export class ControlModeService {
 
     entry.refreshTimeoutId = setTimeout(() => {
       entry.refreshTimeoutId = null
+      entry.isRefreshOwed = false
       this._emitRefresh({ instanceId: params.instanceId })
     }, REFRESH_DEBOUNCE_MS)
   }
 
-  protected _spawn(params: {
-    entry: IControlEntry
-    instanceId: string
-    path: string
-    spawnParams: IControlSpawnParams
-  }): void {
+  protected _spawn(params: { entry: IControlEntry; instanceId: string; spawnParams: IControlSpawnParams }): void {
     const proc = spawn(params.spawnParams.file, params.spawnParams.args, {
-      env: this._toEnv({ path: params.path }),
       stdio: ['pipe', 'pipe', 'ignore'],
     })
 
@@ -252,14 +280,8 @@ export class ControlModeService {
     proc.on('exit', () => {
       this._handleProcessEnd({ instanceId: params.instanceId })
     })
-  }
 
-  protected _toEnv(params: { path: string }): Record<string, string | undefined> {
-    const env: Record<string, string | undefined> = { ...process.env }
-
-    env['PATH'] = params.path
-
-    return env
+    this._scheduleRefresh({ instanceId: params.instanceId })
   }
 
   protected _toInstance(params: { instanceId: string }): IInstance {
