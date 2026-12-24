@@ -1,6 +1,6 @@
 {
 	"name": "tmux-companion",
-	"version": "0.6.1",
+	"version": "0.7.0",
 	"description": "Desktop companion for managing tmux sessions locally and over SSH",
 	"repository": {
 		"type": "git",
