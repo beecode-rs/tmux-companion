@@ -33,6 +33,7 @@ const toSessionInfo = (params: Partial<ISessionInfo> = {}): ISessionInfo => {
   return {
     active: false,
     hasBell: false,
+    hasForegroundCommand: false,
     isAttachedByApp: false,
     isAttachedElsewhere: false,
     lastOutputAtMs: START_AT_MS,
@@ -377,8 +378,9 @@ test('the idle timeout is read from the settings on every listing', async () => 
   expect((await listFirst({ service })).isIdle).toBe(true)
 })
 
-test('fresh output pulses a session, whatever runs in it, then it goes steady', async () => {
-  const { service, tmuxService } = toHarness()
+test('fresh output pulses a session with a running process, then it goes steady', async () => {
+  const { processService, service, tmuxService } = toHarness()
+  processService.parentPids = [PANE_PID]
   setSessions({ sessions: [toSessionInfo()], tmuxService })
 
   expect((await listFirst({ service })).isWorking).toBe(true)
@@ -402,7 +404,8 @@ test('fresh output pulses a session, whatever runs in it, then it goes steady', 
 })
 
 test('the working window is read from the settings on every listing', async () => {
-  const { service, settingsRepo, tmuxService } = toHarness()
+  const { processService, service, settingsRepo, tmuxService } = toHarness()
+  processService.parentPids = [PANE_PID]
   setSessions({ sessions: [toSessionInfo()], tmuxService })
   settingsRepo.settings = { ...settingsRepo.settings, sessionWorkingMs: 1000 }
 
@@ -416,7 +419,8 @@ test('the working window is read from the settings on every listing', async () =
 })
 
 test('a session that worked and then went quiet is marked finished until it is opened', async () => {
-  const { service, tmuxService } = toHarness()
+  const { processService, service, tmuxService } = toHarness()
+  processService.parentPids = [PANE_PID]
   setSessions({ sessions: [toSessionInfo()], tmuxService })
 
   expect((await listFirst({ service })).isFinished).toBe(false)
@@ -434,6 +438,7 @@ test('a session that worked and then went quiet is marked finished until it is o
   expect(finishedStatus.isFinished).toBe(true)
   expect(finishedStatus.isWorking).toBe(false)
 
+  processService.parentPids = []
   vi.setSystemTime(lastOutputAtMs + WORKING_MS + 60 * 60 * 1000)
 
   const muchLaterStatus = await listFirst({ service })
@@ -485,7 +490,8 @@ test('a session is never marked finished while it is open in the app', async () 
 })
 
 test('new work clears the finished mark and the next quiet period sets it again', async () => {
-  const { service, tmuxService } = toHarness()
+  const { processService, service, tmuxService } = toHarness()
+  processService.parentPids = [PANE_PID]
   setSessions({ sessions: [toSessionInfo()], tmuxService })
   await listFirst({ service })
 
@@ -566,6 +572,72 @@ test('the status carries every tmux fact of the session', async () => {
     isFinished: false,
     isIdle: false,
     isRunning: false,
-    isWorking: true,
+    isWorking: false,
   })
+})
+
+test('output of a session with nothing running never makes it working', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo()], tmuxService })
+
+  expect((await listFirst({ service })).isWorking).toBe(false)
+
+  const redrawnAtMs = START_AT_MS + POLL_MS
+  setSessions({ sessions: [toSessionInfo({ lastOutputAtMs: redrawnAtMs })], tmuxService })
+  vi.setSystemTime(redrawnAtMs)
+
+  const redrawnStatus = await listFirst({ service })
+
+  expect(redrawnStatus.isWorking).toBe(false)
+  expect(redrawnStatus.isRunning).toBe(false)
+  expect(redrawnStatus.isFinished).toBe(false)
+})
+
+test('a foreground command counts as running without a child process', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo({ hasForegroundCommand: true })], tmuxService })
+
+  const status = await listFirst({ service })
+
+  expect(status.isRunning).toBe(true)
+  expect(status.isWorking).toBe(true)
+})
+
+test('a session is marked finished as soon as its process ends, until it is opened', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo({ hasForegroundCommand: true })], tmuxService })
+  await listFirst({ service })
+
+  const lastOutputAtMs = START_AT_MS + 5 * 1000
+  setSessions({ sessions: [toSessionInfo({ lastOutputAtMs })], tmuxService })
+  vi.setSystemTime(lastOutputAtMs)
+
+  const endedStatus = await listFirst({ service })
+
+  expect(endedStatus.isFinished).toBe(true)
+  expect(endedStatus.isWorking).toBe(false)
+
+  vi.setSystemTime(lastOutputAtMs + POLL_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(true)
+
+  vi.setSystemTime(lastOutputAtMs + WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(true)
+  expect((await listFirst({ openSessionName: 's01', service })).isFinished).toBe(false)
+})
+
+test('prompt redraws spread over time never mark a session finished', async () => {
+  const { service, tmuxService } = toHarness()
+  setSessions({ sessions: [toSessionInfo()], tmuxService })
+  await listFirst({ service })
+
+  const redrawnAtMs = START_AT_MS + 5 * 1000
+  setSessions({ sessions: [toSessionInfo({ lastOutputAtMs: redrawnAtMs })], tmuxService })
+  vi.setSystemTime(redrawnAtMs)
+  await listFirst({ service })
+
+  vi.setSystemTime(redrawnAtMs + WORKING_MS)
+
+  expect((await listFirst({ service })).isFinished).toBe(false)
 })

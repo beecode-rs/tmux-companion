@@ -15,6 +15,7 @@ methods:
             sessions:
               - active: true
                 hasBell: false
+                hasForegroundCommand: false
                 isAttachedByApp: false
                 isAttachedElsewhere: false
                 lastOutputAtMs: 0

@@ -11,8 +11,6 @@ export interface ISessionDotLegendItem {
   label: string
 }
 
-const MS_PER_MINUTE = 60 * 1000
-
 const MS_PER_SECOND = 1000
 
 const RING_ITEMS: ISessionDotLegendItem[] = [
@@ -32,24 +30,14 @@ const toBellLabel = (params: { settings: IAppSettings | null }): string => {
   return `Bell in the last ${String(seconds)} s`
 }
 
-const toIdleLabel = (params: { settings: IAppSettings | null }): string => {
-  if (params.settings === null) {
-    return 'Idle, no output for a while'
-  }
-
-  const minutes = Math.round(params.settings.sessionIdleMs / MS_PER_MINUTE)
-
-  return `Idle, no output for ${String(minutes)} min`
-}
-
 const toWorkingLabel = (params: { settings: IAppSettings | null }): string => {
   if (params.settings === null) {
-    return 'Working, recent output'
+    return 'Running, recent output'
   }
 
   const seconds = Math.round(params.settings.sessionWorkingMs / MS_PER_SECOND)
 
-  return `Working, output in last ${String(seconds)} s`
+  return `Running, output in last ${String(seconds)} s`
 }
 
 export const sessionDotLegendUtil = {
@@ -63,7 +51,7 @@ export const sessionDotLegendUtil = {
       {
         className: 'sidebar-session-dot is-fill-active',
         key: 'active',
-        label: 'Active or running, not idle',
+        label: 'Running, no recent output',
       },
       {
         className: 'sidebar-session-dot is-fill-finished',
@@ -75,7 +63,7 @@ export const sessionDotLegendUtil = {
         key: 'open',
         label: 'The session you have open',
       },
-      { className: 'sidebar-session-dot', key: 'idle', label: toIdleLabel(params) },
+      { className: 'sidebar-session-dot', key: 'idle', label: 'Idle, nothing running' },
       {
         className: 'sidebar-session-dot is-bell-active is-blink-on',
         key: 'bell',

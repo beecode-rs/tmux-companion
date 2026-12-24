@@ -23,7 +23,8 @@ const CLIENT_ROW_FORMAT = '#{client_tty}\t#{client_session}\t#{client_activity}'
 // tmux.conf and its plugins.
 const CREATE_SESSION_TIMEOUT_MS = 30000
 
-const PANE_ROW_FORMAT = '#{session_name}\t#{window_activity}\t#{window_bell_flag}\t#{pane_pid}\t#{pane_dead}'
+const PANE_ROW_FORMAT =
+  '#{session_name}\t#{window_activity}\t#{window_bell_flag}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_command}'
 
 const SESSION_ROW_FORMAT = '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_last_attached}'
 

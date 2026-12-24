@@ -90,6 +90,7 @@ class FakeTmuxService {
       {
         active: false,
         hasBell: false,
+        hasForegroundCommand: false,
         isAttachedByApp: true,
         isAttachedElsewhere: false,
         lastOutputAtMs: 0,

@@ -354,8 +354,9 @@ export const SettingsPage = (props: ISettingsPageProps): ReactElement => {
       <section className="settings-page-section">
         <h2 className="settings-page-section-title">Session status dots</h2>
         <div className="settings-page-hint">
-          A session pulses while it printed something within the working pulse time and stays light blue until the idle
-          timeout. The bell pulse starts when a session rings the bell.
+          A session is light blue while a command or app runs in it, and pulses while that printed something within the
+          working pulse time. The open session turns from green to idle when nothing runs in it and it printed nothing
+          for the idle time. The bell pulse starts when a session rings the bell.
         </div>
         <div className="settings-page-duration-row">
           <label className="settings-page-field">

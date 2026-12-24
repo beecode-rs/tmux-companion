@@ -35,10 +35,10 @@ methods:
           - items:
               - className: sidebar-session-dot is-fill-working is-blink-on
                 key: working
-                label: Working, output in last 90 s
+                label: Running, output in last 90 s
               - className: sidebar-session-dot is-fill-active
                 key: active
-                label: Active or running, not idle
+                label: Running, no recent output
               - className: sidebar-session-dot is-fill-finished
                 key: finished
                 label: Finished, not opened yet
@@ -47,7 +47,7 @@ methods:
                 label: The session you have open
               - className: sidebar-session-dot
                 key: idle
-                label: Idle, no output for 2 min
+                label: Idle, nothing running
               - className: sidebar-session-dot is-bell-active is-blink-on
                 key: bell
                 label: Bell in the last 20 s
@@ -73,10 +73,10 @@ methods:
           - items:
               - className: sidebar-session-dot is-fill-working is-blink-on
                 key: working
-                label: Working, recent output
+                label: Running, recent output
               - className: sidebar-session-dot is-fill-active
                 key: active
-                label: Active or running, not idle
+                label: Running, no recent output
               - className: sidebar-session-dot is-fill-finished
                 key: finished
                 label: Finished, not opened yet
@@ -85,7 +85,7 @@ methods:
                 label: The session you have open
               - className: sidebar-session-dot
                 key: idle
-                label: Idle, no output for a while
+                label: Idle, nothing running
               - className: sidebar-session-dot is-bell-active is-blink-on
                 key: bell
                 label: Bell rang
@@ -107,10 +107,10 @@ methods:
         result:
           - className: sidebar-session-dot is-fill-working is-blink-on
             key: working
-            label: Working, output in last 60 s
+            label: Running, output in last 60 s
           - className: sidebar-session-dot is-fill-active
             key: active
-            label: Active or running, not idle
+            label: Running, no recent output
           - className: sidebar-session-dot is-fill-finished
             key: finished
             label: Finished, not opened yet
@@ -119,7 +119,7 @@ methods:
             label: The session you have open
           - className: sidebar-session-dot
             key: idle
-            label: Idle, no output for 5 min
+            label: Idle, nothing running
           - className: sidebar-session-dot is-bell-active is-blink-on
             key: bell
             label: Bell in the last 15 s

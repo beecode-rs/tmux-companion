@@ -1,6 +1,7 @@
 export interface ISessionInfo {
   active: boolean
   hasBell: boolean
+  hasForegroundCommand: boolean
   isAttachedByApp: boolean
   isAttachedElsewhere: boolean
   lastOutputAtMs: number

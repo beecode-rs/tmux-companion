@@ -27,6 +27,7 @@ export interface ITmuxSnapshotTags {
 
 export interface ITmuxPaneRow {
   activity: number
+  commandName: string
   hasBell: boolean
   isDead: boolean
   pid: number
@@ -54,7 +55,36 @@ const NO_SESSIONS_SENTINELS = ['no server running', 'no sessions']
 
 const NO_TARGET_SENTINEL = 'no current target'
 
+const SHELL_COMMAND_NAMES = [
+  'ash',
+  'bash',
+  'csh',
+  'dash',
+  'elvish',
+  'fish',
+  'ksh',
+  'mksh',
+  'nu',
+  'powershell',
+  'pwsh',
+  'sh',
+  'tcsh',
+  'xonsh',
+  'zsh',
+]
+
 export const tmuxParseUtil = {
+  _hasForegroundCommand(params: { paneRow: ITmuxPaneRow }): boolean {
+    const { commandName, isDead } = params.paneRow
+    const commandBasename = commandName.replace(/^-/, '').split('/').pop() ?? ''
+
+    if (isDead || commandBasename === '') {
+      return false
+    }
+
+    return !SHELL_COMMAND_NAMES.includes(commandBasename)
+  },
+
   _isAbsentOutput(params: { sentinels: readonly string[]; stderr: string }): boolean {
     return params.sentinels.some((sentinel) => {
       return params.stderr.includes(sentinel)
@@ -148,12 +178,13 @@ export const tmuxParseUtil = {
   _toPaneRow(params: { line: string }): ITmuxPaneRow | null {
     const fields = params.line.split('\t')
 
-    if (fields.length !== 5) {
+    if (fields.length !== 6) {
       return null
     }
 
     return {
       activity: tmuxParseUtil._toNumericValue({ value: fields[1] ?? '' }),
+      commandName: fields[5] ?? '',
       hasBell: fields[2] === '1',
       isDead: fields[4] === '1',
       pid: tmuxParseUtil._toNumericValue({ value: fields[3] ?? '' }),
@@ -200,6 +231,9 @@ export const tmuxParseUtil = {
       active: row.name === activeSessionName,
       hasBell: sessionPaneRows.some((paneRow) => {
         return paneRow.hasBell
+      }),
+      hasForegroundCommand: sessionPaneRows.some((paneRow) => {
+        return tmuxParseUtil._hasForegroundCommand({ paneRow })
       }),
       isAttachedByApp: sessionClients.some((clientRow) => {
         return clientRow.tty === clientTty

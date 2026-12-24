@@ -16,9 +16,10 @@ interface IParentPidSample {
 interface ISessionActivity {
   bellAtMs: number | undefined
   hasBell: boolean
+  hasRecentOutput: boolean
   isFinished: boolean
   isOpen: boolean
-  isWorking: boolean
+  isRunning: boolean
   outputChangedAtMs: number
   outputReportedAtMs: number
   workingSinceAtMs: number | undefined
@@ -111,31 +112,47 @@ export class SessionStatusService {
   }
 
   protected _isRunning(params: { parentPids: Set<number>; session: ISessionInfo }): boolean {
-    return params.session.panePids.some((panePid) => {
-      return params.parentPids.has(panePid)
+    const { parentPids, session } = params
+
+    if (session.hasForegroundCommand) {
+      return true
+    }
+
+    return session.panePids.some((panePid) => {
+      return parentPids.has(panePid)
     })
   }
 
   protected _toActivity(params: {
     isOpen: boolean
+    isRunning: boolean
     nowAtMs: number
     previousActivity: ISessionActivity | undefined
     session: ISessionInfo
     workingMs: number
   }): ISessionActivity {
-    const { isOpen, nowAtMs, previousActivity, session, workingMs } = params
+    const { isOpen, isRunning, nowAtMs, previousActivity, session, workingMs } = params
     const outputChangedAtMs = this._toOutputChangedAtMs({ nowAtMs, previousActivity, session })
-    const isWorking = nowAtMs - outputChangedAtMs < workingMs
+    const hasRecentOutput = nowAtMs - outputChangedAtMs < workingMs
+    const workingSinceAtMs = this._toWorkingSinceAtMs({ hasRecentOutput, outputChangedAtMs, previousActivity })
 
     return {
       bellAtMs: this._toBellAtMs({ nowAtMs, previousActivity, session }),
       hasBell: session.hasBell,
-      isFinished: this._toIsFinished({ isOpen, isWorking, outputChangedAtMs, previousActivity, session }),
+      hasRecentOutput,
+      isFinished: this._toIsFinished({
+        hasRecentOutput,
+        isOpen,
+        isRunning,
+        outputChangedAtMs,
+        previousActivity,
+        session,
+      }),
       isOpen,
-      isWorking,
+      isRunning,
       outputChangedAtMs,
       outputReportedAtMs: session.lastOutputAtMs,
-      workingSinceAtMs: this._toWorkingSinceAtMs({ isWorking, outputChangedAtMs, previousActivity }),
+      workingSinceAtMs,
     }
   }
 
@@ -158,19 +175,26 @@ export class SessionStatusService {
   }
 
   protected _toIsFinished(params: {
+    hasRecentOutput: boolean
     isOpen: boolean
-    isWorking: boolean
+    isRunning: boolean
     outputChangedAtMs: number
     previousActivity: ISessionActivity | undefined
     session: ISessionInfo
   }): boolean {
-    const { isOpen, isWorking, outputChangedAtMs, previousActivity, session } = params
+    const { hasRecentOutput, isOpen, isRunning, outputChangedAtMs, previousActivity, session } = params
 
-    if (isOpen || isWorking) {
+    if (isOpen || (isRunning && hasRecentOutput)) {
       return false
     }
 
-    if (previousActivity?.isWorking !== true) {
+    const isOutputWithoutProcess = !isRunning && previousActivity?.isRunning !== true
+
+    if (isOutputWithoutProcess && (hasRecentOutput || previousActivity?.hasRecentOutput === true)) {
+      return previousActivity?.isFinished ?? false
+    }
+
+    if (previousActivity?.hasRecentOutput !== true) {
       return this._hasUnwatchedOutput({ previousActivity, session }) || (previousActivity?.isFinished ?? false)
     }
 
@@ -224,7 +248,7 @@ export class SessionStatusService {
     workingMs: number
   }): ISessionState {
     const { idleMs, isOpen, isRunning, nowAtMs, previousActivity, pulseMs, session, workingMs } = params
-    const activity = this._toActivity({ isOpen, nowAtMs, previousActivity, session, workingMs })
+    const activity = this._toActivity({ isOpen, isRunning, nowAtMs, previousActivity, session, workingMs })
     const isIdle = !isRunning && nowAtMs - activity.outputChangedAtMs >= idleMs
 
     return {
@@ -235,23 +259,23 @@ export class SessionStatusService {
         isFinished: activity.isFinished,
         isIdle,
         isRunning,
-        isWorking: activity.isWorking,
+        isWorking: isRunning && activity.hasRecentOutput,
       },
     }
   }
 
   protected _toWorkingSinceAtMs(params: {
-    isWorking: boolean
+    hasRecentOutput: boolean
     outputChangedAtMs: number
     previousActivity: ISessionActivity | undefined
   }): number | undefined {
-    const { isWorking, outputChangedAtMs, previousActivity } = params
+    const { hasRecentOutput, outputChangedAtMs, previousActivity } = params
 
-    if (!isWorking) {
+    if (!hasRecentOutput) {
       return undefined
     }
 
-    if (previousActivity?.isWorking === true && previousActivity.workingSinceAtMs !== undefined) {
+    if (previousActivity?.hasRecentOutput === true && previousActivity.workingSinceAtMs !== undefined) {
       return previousActivity.workingSinceAtMs
     }
 

@@ -7,7 +7,7 @@ methods:
       # One tmux invocation lists sessions, panes and clients; each line is
       # tagged by its section and parsed in stdout order.
       - params:
-          - stdout: "S\ts01-a3f9c2\t2\t1\t1700000002\nS\tmy-work-a3f9c2\t5\t0\t1700000000\nP\ts01-a3f9c2\t1700000002\t0\t4101\t0\nP\ts01-a3f9c2\t1700000090\t1\t4102\t1\nC\t/dev/ttys001\ts01-a3f9c2\t1700000099\n"
+          - stdout: "S\ts01-a3f9c2\t2\t1\t1700000002\nS\tmy-work-a3f9c2\t5\t0\t1700000000\nP\ts01-a3f9c2\t1700000002\t0\t4101\t0\tzsh\nP\ts01-a3f9c2\t1700000090\t1\t4102\t1\tzsh\nC\t/dev/ttys001\ts01-a3f9c2\t1700000099\n"
             tags:
               client: C
               pane: P
@@ -19,11 +19,13 @@ methods:
               tty: /dev/ttys001
           paneRows:
             - activity: 1700000002
+              commandName: zsh
               hasBell: false
               isDead: false
               pid: 4101
               sessionName: s01-a3f9c2
             - activity: 1700000090
+              commandName: zsh
               hasBell: true
               isDead: true
               pid: 4102
@@ -50,7 +52,7 @@ methods:
           sessionRows: []
       # Lines with the wrong field count are skipped silently.
       - params:
-          - stdout: "S\tbad-line\t1\t2\nS\ts01-a3f9c2\t1\t0\t7\nP\ts01-a3f9c2\t9\t0\t4101\nP\ts01-a3f9c2\t9\t0\t4101\t0\nC\t/dev/ttys001\ts01-a3f9c2\n"
+          - stdout: "S\tbad-line\t1\t2\nS\ts01-a3f9c2\t1\t0\t7\nP\ts01-a3f9c2\t9\t0\t4101\nP\ts01-a3f9c2\t9\t0\t4101\t0\tzsh\nC\t/dev/ttys001\ts01-a3f9c2\n"
             tags:
               client: C
               pane: P
@@ -59,6 +61,7 @@ methods:
           clientRows: []
           paneRows:
             - activity: 9
+              commandName: zsh
               hasBell: false
               isDead: false
               pid: 4101
@@ -215,6 +218,7 @@ methods:
         result:
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -223,6 +227,7 @@ methods:
             windows: 2
           - active: true
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -231,6 +236,7 @@ methods:
             windows: 1
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -239,6 +245,7 @@ methods:
             windows: 1
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -262,6 +269,7 @@ methods:
         result:
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -270,6 +278,7 @@ methods:
             windows: 1
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -306,6 +315,7 @@ methods:
         result:
           - active: true
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: true
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -314,6 +324,7 @@ methods:
             windows: 2
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: true
             lastOutputAtMs: 0
@@ -322,6 +333,7 @@ methods:
             windows: 1
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -349,6 +361,7 @@ methods:
         result:
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -357,6 +370,7 @@ methods:
             windows: 2
           - active: true
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: true
             isAttachedElsewhere: false
             lastOutputAtMs: 0
@@ -389,6 +403,7 @@ methods:
         result:
           - active: true
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: true
             isAttachedElsewhere: true
             lastOutputAtMs: 0
@@ -397,6 +412,7 @@ methods:
             windows: 1
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: true
             lastOutputAtMs: 0
@@ -410,21 +426,25 @@ methods:
             clientTty: null
             paneRows:
               - activity: 1700000040
+                commandName: zsh
                 hasBell: false
                 isDead: false
                 pid: 4101
                 sessionName: s01-a3f9c2
               - activity: 1700000050
+                commandName: zsh
                 hasBell: true
                 isDead: false
                 pid: 4102
                 sessionName: s01-a3f9c2
               - activity: 1700000050
+                commandName: zsh
                 hasBell: true
                 isDead: true
                 pid: 4199
                 sessionName: s01-a3f9c2
               - activity: 1700000020
+                commandName: zsh
                 hasBell: false
                 isDead: false
                 pid: 4201
@@ -441,6 +461,7 @@ methods:
         result:
           - active: false
             hasBell: true
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 1700000050000
@@ -451,12 +472,110 @@ methods:
             windows: 2
           - active: false
             hasBell: false
+            hasForegroundCommand: false
             isAttachedByApp: false
             isAttachedElsewhere: false
             lastOutputAtMs: 1700000020000
             name: s02-a3f9c2
             panePids:
               - 4201
+            windows: 1
+      # A command in the foreground of a live pane counts, wherever it was
+      # started from; a login shell, a shell given by its path, or the leftover
+      # command of a dead pane does not.
+      - params:
+          - clientRows: []
+            clientTty: null
+            paneRows:
+              - activity: 0
+                commandName: zsh
+                hasBell: false
+                isDead: false
+                pid: 1
+                sessionName: a
+              - activity: 0
+                commandName: opencode
+                hasBell: false
+                isDead: false
+                pid: 2
+                sessionName: a
+              - activity: 0
+                commandName: '-bash'
+                hasBell: false
+                isDead: false
+                pid: 3
+                sessionName: b
+              - activity: 0
+                commandName: htop
+                hasBell: false
+                isDead: true
+                pid: 4
+                sessionName: b
+              - activity: 0
+                commandName: /usr/bin/zsh
+                hasBell: false
+                isDead: false
+                pid: 5
+                sessionName: c
+              - activity: 0
+                commandName: /opt/homebrew/bin/node
+                hasBell: false
+                isDead: false
+                pid: 6
+                sessionName: d
+            rows:
+              - attachedCount: 0
+                lastAttached: 0
+                name: a
+                windows: 1
+              - attachedCount: 0
+                lastAttached: 0
+                name: b
+                windows: 1
+              - attachedCount: 0
+                lastAttached: 0
+                name: c
+                windows: 1
+              - attachedCount: 0
+                lastAttached: 0
+                name: d
+                windows: 1
+        result:
+          - active: false
+            hasBell: false
+            hasForegroundCommand: true
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
+            name: a
+            panePids: [1, 2]
+            windows: 1
+          - active: false
+            hasBell: false
+            hasForegroundCommand: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
+            name: b
+            panePids: [3]
+            windows: 1
+          - active: false
+            hasBell: false
+            hasForegroundCommand: false
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
+            name: c
+            panePids: [5]
+            windows: 1
+          - active: false
+            hasBell: false
+            hasForegroundCommand: true
+            isAttachedByApp: false
+            isAttachedElsewhere: false
+            lastOutputAtMs: 0
+            name: d
+            panePids: [6]
             windows: 1
       # An empty session list is an empty result.
       - params:

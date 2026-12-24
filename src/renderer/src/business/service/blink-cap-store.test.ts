@@ -12,6 +12,7 @@ const toSession = (params: { isWorking: boolean; name?: string }): ISessionStatu
   return {
     active: false,
     hasBell: false,
+    hasForegroundCommand: false,
     isAttachedByApp: false,
     isAttachedElsewhere: false,
     isBellActive: false,

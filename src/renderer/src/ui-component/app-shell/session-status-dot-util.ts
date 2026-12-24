@@ -2,7 +2,7 @@ import { type ISessionStatus } from '#src/shared/session-model'
 
 type SessionDotState = Pick<
   ISessionStatus,
-  'isAttachedByApp' | 'isAttachedElsewhere' | 'isBellActive' | 'isFinished' | 'isIdle' | 'isWorking'
+  'isAttachedByApp' | 'isAttachedElsewhere' | 'isBellActive' | 'isFinished' | 'isIdle' | 'isRunning' | 'isWorking'
 >
 
 export const sessionStatusDotUtil = {
@@ -52,7 +52,11 @@ export const sessionStatusDotUtil = {
       return 'is-fill-open'
     }
 
-    return 'is-fill-active'
+    if (session.isRunning) {
+      return 'is-fill-active'
+    }
+
+    return ''
   },
 
   resolveFillTitle(params: { hasOpenSession: boolean; session: SessionDotState }): string {
@@ -74,7 +78,11 @@ export const sessionStatusDotUtil = {
       return 'open in this app'
     }
 
-    return 'active'
+    if (session.isRunning) {
+      return 'running'
+    }
+
+    return 'idle'
   },
 
   resolveRingClassName(params: { session: SessionDotState }): string {

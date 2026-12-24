@@ -15,10 +15,11 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: true
+              isRunning: false
               isWorking: false
         result: sidebar-session-dot
-      # Detached, quiet for longer than the working window but not idle yet:
-      # a steady light blue fill that never blinks.
+      # Detached, a process runs but printed nothing within the working
+      # window (opencode waiting for input): a steady light blue fill that never blinks.
       - params:
           - hasOpenSession: false
             isBlinkOn: true
@@ -28,8 +29,23 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: false
         result: sidebar-session-dot is-fill-active
+      # Nothing runs in it, whatever it printed lately (a prompt redrawn on
+      # focus or resize): no fill, even before the idle timeout.
+      - params:
+          - hasOpenSession: false
+            isBlinkOn: true
+            session:
+              isAttachedByApp: false
+              isAttachedElsewhere: false
+              isBellActive: false
+              isFinished: false
+              isIdle: false
+              isRunning: false
+              isWorking: false
+        result: sidebar-session-dot
       # Detached and printing (a long update script in a background session):
       # the light blue fill, blinking with the shared blink phase.
       - params:
@@ -41,6 +57,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-fill-working
       - params:
@@ -52,6 +69,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-fill-working is-blink-on
       # A session that worked and went quiet, not opened since: the finished
@@ -65,6 +83,7 @@ methods:
               isBellActive: false
               isFinished: true
               isIdle: true
+              isRunning: false
               isWorking: false
         result: sidebar-session-dot is-fill-finished
       # A finished mark is never shown on the session open in this app, even
@@ -78,6 +97,7 @@ methods:
               isBellActive: false
               isFinished: true
               isIdle: false
+              isRunning: false
               isWorking: false
         result: sidebar-session-dot is-ring-app is-fill-open
       # Working wins over a stale finished flag.
@@ -90,6 +110,7 @@ methods:
               isBellActive: false
               isFinished: true
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-fill-working
       # The same session while attached in this app.
@@ -102,6 +123,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-ring-app is-fill-working is-blink-on
       # Attached in another terminal only, quiet: orange ring, steady fill.
@@ -114,6 +136,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: false
         result: sidebar-session-dot is-ring-external is-fill-active
       # Attached in this app and elsewhere: the half green, half orange ring.
@@ -126,6 +149,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-ring-both is-fill-working
       # The session open in this app, sitting quiet at its shell prompt: the
@@ -139,6 +163,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: false
               isWorking: false
         result: sidebar-session-dot is-ring-app is-fill-open
       # A script printing in the open session shows the blinking fill instead:
@@ -152,6 +177,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-ring-app is-fill-working is-blink-on
       # An active bell owns the fill: no fill class beside it, and it blinks
@@ -165,6 +191,7 @@ methods:
               isBellActive: true
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: sidebar-session-dot is-ring-external is-bell-active
       - params:
@@ -176,6 +203,7 @@ methods:
               isBellActive: true
               isFinished: false
               isIdle: false
+              isRunning: false
               isWorking: false
         result: sidebar-session-dot is-ring-external is-bell-active is-blink-on
   resolveTitle:
@@ -189,6 +217,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: true
         result: attached in this app, working
       # A finished session says so instead of idle or active.
@@ -200,9 +229,10 @@ methods:
               isBellActive: true
               isFinished: true
               isIdle: true
+              isRunning: false
               isWorking: false
         result: attached elsewhere, finished, bell
-      # A quiet but not idle session is merely active.
+      # A quiet session with a process in it is running.
       - params:
           - hasOpenSession: false
             session:
@@ -211,8 +241,21 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: false
+              isRunning: true
               isWorking: false
-        result: attached elsewhere, active
+        result: attached elsewhere, running
+      # Nothing runs in it and the idle timeout has not passed: still idle.
+      - params:
+          - hasOpenSession: false
+            session:
+              isAttachedByApp: false
+              isAttachedElsewhere: false
+              isBellActive: false
+              isFinished: false
+              isIdle: false
+              isRunning: false
+              isWorking: false
+        result: idle
       # The open session at its prompt names its fill state, never finished.
       - params:
           - hasOpenSession: true
@@ -222,6 +265,7 @@ methods:
               isBellActive: false
               isFinished: true
               isIdle: false
+              isRunning: false
               isWorking: false
         result: attached in this app, open in this app
       # An idle session says so.
@@ -233,6 +277,7 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: true
+              isRunning: false
               isWorking: false
         result: attached elsewhere, idle
       # A detached idle session still gets a title.
@@ -244,5 +289,6 @@ methods:
               isBellActive: false
               isFinished: false
               isIdle: true
+              isRunning: false
               isWorking: false
         result: idle
