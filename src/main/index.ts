@@ -21,6 +21,7 @@ import { UpdateService } from '#src/main/business/service/update-service'
 import { ApiDiscoveryFile } from '#src/main/server/api-discovery-file'
 import { PtyWsServer } from '#src/main/server/pty-ws'
 import { ApiServer } from '#src/main/server/server'
+import { appProfileUtil } from '#src/main/util/app-profile-util'
 import { LocaleEnvUtil } from '#src/main/util/locale-env-util'
 import { LoginPathUtil } from '#src/main/util/login-path-util'
 import { appTitleUtil } from '#src/shared/app-title-util'
@@ -299,7 +300,7 @@ const bootstrapApp = async (): Promise<void> => {
   })
 
   const serverInfo = await apiServer.start()
-  const apiDiscoveryFile = new ApiDiscoveryFile()
+  const apiDiscoveryFile = new ApiDiscoveryFile({ fileName: appProfile.apiDiscoveryFileName })
 
   apiDiscoveryFile.write({ pid: process.pid, port: serverInfo.port, token: serverInfo.token })
 
@@ -458,6 +459,11 @@ app.on('open-url', (event, url) => {
   event.preventDefault()
   handleDeepLinkUrl(url)
 })
+
+const appProfile = appProfileUtil.resolve({ isPackaged: app.isPackaged, userDataPath: app.getPath('userData') })
+
+// Must run before the lock and before SettingsRepo, which both read userData.
+app.setPath('userData', appProfile.userDataPath)
 
 const isSingleInstance = app.requestSingleInstanceLock()
 

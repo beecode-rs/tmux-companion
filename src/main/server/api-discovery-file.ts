@@ -13,8 +13,8 @@ export interface IApiDiscoveryContent {
 export class ApiDiscoveryFile {
   protected readonly _filePath: string
 
-  constructor(params: { filePath?: string } = {}) {
-    this._filePath = params.filePath ?? join(homedir(), '.tmux-companion', 'api.json')
+  constructor(params: { fileName?: string; filePath?: string } = {}) {
+    this._filePath = params.filePath ?? join(homedir(), '.tmux-companion', params.fileName ?? 'api.json')
   }
 
   remove(): void {

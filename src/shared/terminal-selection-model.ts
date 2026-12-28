@@ -4,6 +4,11 @@ export interface ICopySelectionFrame {
   type: 'copy-selection'
 }
 
+export interface IReadAppCopyFrame {
+  /** Asks for the text the pane app copied by itself after a multi-click. */
+  type: 'read-app-copy'
+}
+
 export interface ISelectionStartFrame {
   /** Marks a mouse press; main snapshots the clipboard before the drag finishes. */
   type: 'selection-start'

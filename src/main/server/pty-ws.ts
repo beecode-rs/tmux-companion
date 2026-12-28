@@ -14,6 +14,7 @@ import {
 } from '#src/shared/terminal-scroll-model'
 import {
   type ICopySelectionFrame,
+  type IReadAppCopyFrame,
   type ISelectionStartFrame,
   type ISelectionTextFrame,
   type IWriteClipboardFrame,
@@ -30,6 +31,7 @@ const PTY_WS_PATH_PREFIX = '/pty/'
 const PTY_WS_CONTROL_FRAME_TYPES = [
   'copy-selection',
   'get-scroll-state',
+  'read-app-copy',
   'resize',
   'scroll',
   'selection-start',
@@ -175,6 +177,23 @@ export class PtyWsServer {
         .then((text) => {
           if (text !== null) {
             this._sendSelectionText({ text, ws: params.ws })
+          }
+        })
+        .catch(() => {
+          return undefined
+        })
+
+      return
+    }
+
+    const readAppCopyFrame = this._toReadAppCopyFrame({ text })
+
+    if (readAppCopyFrame !== null) {
+      void this._ptyService
+        .readAppCopy({ instanceId: params.instanceId, mode: params.mode })
+        .then((copiedText) => {
+          if (copiedText !== null) {
+            this._sendSelectionText({ text: copiedText, ws: params.ws })
           }
         })
         .catch(() => {
@@ -468,6 +487,22 @@ export class PtyWsServer {
     } catch (_error) {
       return null
     }
+  }
+
+  protected _toReadAppCopyFrame(params: { text: string }): IReadAppCopyFrame | null {
+    const parsed = this._toParsedJson({ text: params.text })
+
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return null
+    }
+
+    const keys = Object.keys(parsed)
+
+    if (keys.length !== 1 || (parsed as Record<string, unknown>)['type'] !== 'read-app-copy') {
+      return null
+    }
+
+    return { type: 'read-app-copy' }
   }
 
   protected _toResizeFrame(params: { text: string }): IResizeFrame | null {

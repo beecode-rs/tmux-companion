@@ -2,6 +2,50 @@ subject: terminalA11ySelectionUtil
 module: ./terminal-a11y-selection-util.js
 subjectType: function
 methods:
+  isSelectionKeptOnKey:
+    terms:
+      # Cmd+C has to find the mirrored text still selected.
+      - params:
+          - altKey: false
+            key: c
+            metaKey: true
+        result: true
+      # The Cmd press itself arrives before the C.
+      - params:
+          - altKey: false
+            key: Meta
+            metaKey: true
+        result: true
+      # Bare modifiers of a global hotkey keep the selection.
+      - params:
+          - altKey: false
+            key: Shift
+            metaKey: false
+        result: true
+      # Control alone is a modifier press too.
+      - params:
+          - altKey: false
+            key: Control
+            metaKey: false
+        result: true
+      # Option shortcuts keep the selection.
+      - params:
+          - altKey: true
+            key: Escape
+            metaKey: false
+        result: true
+      # Typing clears the selection.
+      - params:
+          - altKey: false
+            key: c
+            metaKey: false
+        result: false
+      # Enter clears the selection.
+      - params:
+          - altKey: false
+            key: Enter
+            metaKey: false
+        result: false
   toParsedSelectionTextFrame:
     terms:
       # A well-formed frame mirrors the server's clipboard payload.

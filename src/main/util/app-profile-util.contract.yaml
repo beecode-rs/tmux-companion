@@ -1,0 +1,20 @@
+subject: appProfileUtil
+module: ./app-profile-util.js
+subjectType: function
+methods:
+  resolve:
+    terms:
+      # Release builds keep the original paths.
+      - params:
+          - isPackaged: true
+            userDataPath: /data/tmux-companion
+        result:
+          apiDiscoveryFileName: api.json
+          userDataPath: /data/tmux-companion
+      # Unpackaged runs get their own lock, settings and discovery file.
+      - params:
+          - isPackaged: false
+            userDataPath: /data/tmux-companion
+        result:
+          apiDiscoveryFileName: api-dev.json
+          userDataPath: /data/tmux-companion-dev

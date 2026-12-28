@@ -9,6 +9,7 @@ methods:
       - params:
           - clipboardAfter: app-written text
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: true
             osc52Text: osc52 text
             replayedText: padded replay
@@ -19,6 +20,7 @@ methods:
       - params:
           - clipboardAfter: clean local copy
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: padded replay
@@ -30,6 +32,7 @@ methods:
       - params:
           - clipboardAfter: old clipboard
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: "replayed text\n"
@@ -41,6 +44,7 @@ methods:
       - params:
           - clipboardAfter: whatever
             clipboardBefore: null
+            isClipboardRewritten: false
             osc52Changed: true
             osc52Text: osc52 text
             replayedText: padded replay
@@ -51,6 +55,7 @@ methods:
       - params:
           - clipboardAfter: same clipboard
             clipboardBefore: null
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: replayed text
@@ -61,6 +66,7 @@ methods:
       - params:
           - clipboardAfter: ''
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: replayed text
@@ -72,6 +78,7 @@ methods:
       - params:
           - clipboardAfter: old clipboard
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: ''
@@ -82,12 +89,37 @@ methods:
       - params:
           - clipboardAfter: old clipboard
             clipboardBefore: old clipboard
+            isClipboardRewritten: false
             osc52Changed: false
             osc52Text: null
             replayedText: !undefined
         result:
           shouldWriteClipboard: false
           text: null
+      # The app rewrote the clipboard with the text it already held (the same
+      # words selected twice): its copy still wins over the replayed text.
+      - params:
+          - clipboardAfter: beta gamma
+            clipboardBefore: beta gamma
+            isClipboardRewritten: true
+            osc52Changed: false
+            osc52Text: null
+            replayedText: ta gam
+        result:
+          shouldWriteClipboard: false
+          text: beta gamma
+      # A rewrite that left no text (an image, a clear) does not suppress the
+      # replayed fallback.
+      - params:
+          - clipboardAfter: ''
+            clipboardBefore: old clipboard
+            isClipboardRewritten: true
+            osc52Changed: false
+            osc52Text: null
+            replayedText: replayed text
+        result:
+          shouldWriteClipboard: true
+          text: replayed text
   toBufferRows:
     terms:
       # tmux list-buffers -F '#{buffer_created}\t#{buffer_name}' lists the most

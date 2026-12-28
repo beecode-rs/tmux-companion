@@ -12,6 +12,7 @@ import { type ITerminalSelectionBufferRow } from '#src/main/business/service/ter
 import { type ITmuxClientRow } from '#src/main/business/service/tmux-parse-util'
 import { type TmuxService } from '#src/main/business/service/tmux-service'
 import { LoginPathUtil } from '#src/main/util/login-path-util'
+import { PasteboardUtil } from '#src/main/util/pasteboard-util'
 import { type IInstance } from '#src/shared/instance-model'
 import { type ISessionInfo } from '#src/shared/session-model'
 
@@ -38,7 +39,7 @@ const START_SESSION_NAME = 's-01'
 
 const TMUX_BUFFER_POLL_TOTAL_MS = 450
 
-const clipboardState = { text: '' }
+const clipboardState = { changeCount: 0, text: '' }
 
 class MemorySettingsRepoStub {
   lastSessions: string[] = []
@@ -141,6 +142,7 @@ const toCopySelectionResult = async (params: { service: PtyService; text?: strin
 
 beforeEach(() => {
   vi.useFakeTimers()
+  clipboardState.changeCount = 0
   clipboardState.text = ''
   vi.mocked(clipboard.readText).mockImplementation(() => {
     return clipboardState.text
@@ -152,6 +154,9 @@ beforeEach(() => {
     return toFakePty()
   })
   vi.spyOn(LoginPathUtil.prototype, 'resolve').mockResolvedValue('/usr/bin:/bin')
+  vi.spyOn(PasteboardUtil.prototype, 'getChangeCount').mockImplementation(async () => {
+    return clipboardState.changeCount
+  })
 })
 
 afterEach(() => {
@@ -181,6 +186,54 @@ test('copySelection keeps the system clipboard text when the pane app copied it 
   expect(copied).toBe('clean local copy')
   expect(clipboardState.text).toBe('clean local copy')
   expect(vi.mocked(clipboard.writeText)).not.toHaveBeenCalled()
+})
+
+test('copySelection keeps the app copy when the same text is copied locally twice', async () => {
+  const { service } = toHarness({})
+  await createTmuxPty({ service })
+  clipboardState.text = 'beta gamma'
+  service.beginSelection({ instanceId: INSTANCE.id, mode: 'tmux' })
+  clipboardState.changeCount += 1
+
+  const copied = await toCopySelectionResult({ service, text: 'ta gam' })
+
+  expect(copied).toBe('beta gamma')
+  expect(clipboardState.text).toBe('beta gamma')
+  expect(vi.mocked(clipboard.writeText)).not.toHaveBeenCalled()
+})
+
+test('copySelection compares the clipboard text when the change count is unavailable', async () => {
+  vi.mocked(PasteboardUtil.prototype.getChangeCount).mockResolvedValue(null)
+  const { service } = toHarness({})
+  await createTmuxPty({ service })
+  clipboardState.text = 'old clipboard'
+  service.beginSelection({ instanceId: INSTANCE.id, mode: 'tmux' })
+  clipboardState.text = 'clean local copy'
+
+  const copied = await toCopySelectionResult({ service, text: 'padded replay' })
+
+  expect(copied).toBe('clean local copy')
+  expect(vi.mocked(clipboard.writeText)).not.toHaveBeenCalled()
+})
+
+test.each([
+  { changeCount: 1, expected: 'paragraph', name: 'new text', text: 'paragraph' },
+  { changeCount: 1, expected: 'old clipboard', name: 'the same text again', text: 'old clipboard' },
+  { changeCount: 0, expected: null, name: 'nothing', text: 'old clipboard' },
+])('readAppCopy after a multi-click where the app copied $name', async ({ changeCount, expected, text }) => {
+  const { service, tmuxService } = toHarness({})
+  await createTmuxPty({ service })
+  clipboardState.text = 'old clipboard'
+  service.beginSelection({ instanceId: INSTANCE.id, mode: 'tmux' })
+
+  const copyPromise = service.readAppCopy({ instanceId: INSTANCE.id, mode: 'tmux' })
+  clipboardState.changeCount = changeCount
+  clipboardState.text = text
+  await vi.advanceTimersByTimeAsync(300)
+
+  expect(await copyPromise).toBe(expected)
+  expect(vi.mocked(clipboard.writeText)).not.toHaveBeenCalled()
+  expect(tmuxService.copyPaneSelectionCalls).toBe(0)
 })
 
 test('copySelection returns the OSC 52 text without polling tmux when OSC 52 already arrived', async () => {

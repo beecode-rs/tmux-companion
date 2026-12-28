@@ -1,5 +1,7 @@
 import { type ISelectionTextFrame } from '#src/shared/terminal-selection-model'
 
+const MODIFIER_KEYS = ['Alt', 'Control', 'Meta', 'Shift']
+
 const TERMINAL_A11Y_TEXTAREA_SELECTOR = '.xterm-helpers textarea'
 
 export const terminalA11ySelectionUtil = {
@@ -25,9 +27,17 @@ export const terminalA11ySelectionUtil = {
     params.textarea.setSelectionRange(0, 0)
   },
 
+  // Cmd+C copies the mirrored text, and tools that read the selection send it
+  // after a global hotkey, whose modifiers reach this window first.
+  isSelectionKeptOnKey(params: { altKey: boolean; key: string; metaKey: boolean }): boolean {
+    const { altKey, key, metaKey } = params
+
+    return altKey || metaKey || MODIFIER_KEYS.includes(key)
+  },
+
   registerSelectionMirrorClearing(params: { container: HTMLElement }): void {
     const clearMirroredSelection = (event: Event): void => {
-      if (event instanceof KeyboardEvent && event.altKey) {
+      if (event instanceof KeyboardEvent && terminalA11ySelectionUtil.isSelectionKeptOnKey(event)) {
         return
       }
 

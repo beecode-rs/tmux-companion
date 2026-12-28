@@ -9,6 +9,7 @@ import { tmuxParseUtil } from '#src/main/business/service/tmux-parse-util'
 import { type TmuxService } from '#src/main/business/service/tmux-service'
 import { SshExecutor } from '#src/main/exec/ssh-executor'
 import { LoginPathUtil } from '#src/main/util/login-path-util'
+import { PasteboardUtil } from '#src/main/util/pasteboard-util'
 import { shellQuoteUtil } from '#src/main/util/shell-quote-util'
 import { type IInstance } from '#src/shared/instance-model'
 import { sessionNamingUtil } from '#src/shared/session-naming-util'
@@ -18,6 +19,8 @@ import {
   type TerminalCursorKeys,
   type TerminalScrollDirection,
 } from '#src/shared/terminal-scroll-model'
+
+const APP_COPY_SETTLE_DELAY_MS = 300
 
 const CLIENT_TTY_RESOLUTION_DELAY_MS = 500
 
@@ -73,6 +76,7 @@ interface IPtyListenerSets {
 }
 
 interface IPtySelectionBaseline {
+  changeCount: Promise<number | null>
   clipboardText: string
   osc52Seq: number
 }
@@ -81,6 +85,8 @@ export class PtyService {
   protected readonly _listeners = new Map<string, IPtyListenerSets>()
 
   protected readonly _loginPathUtil: LoginPathUtil = new LoginPathUtil()
+
+  protected readonly _pasteboardUtil: PasteboardUtil = new PasteboardUtil()
 
   protected readonly _pendingCreates = new Map<string, Promise<IPty>>()
 
@@ -102,7 +108,11 @@ export class PtyService {
       return
     }
 
-    entry.selectionBaseline = { clipboardText: clipboard.readText(), osc52Seq: entry.osc52Seq }
+    entry.selectionBaseline = {
+      changeCount: this._pasteboardUtil.getChangeCount(),
+      clipboardText: clipboard.readText(),
+      osc52Seq: entry.osc52Seq,
+    }
   }
 
   async copySelection(params: { instanceId: string; mode: TerminalMode; text?: string }): Promise<string | null> {
@@ -145,7 +155,7 @@ export class PtyService {
       // reporting); keep whatever clean copy already won instead of clobbering
       // it with the replayed cell grid.
       if (rawBufferText === null) {
-        return this._resolveSwallowedDragSelection({ baseline, entry, osc52SeqBefore, replayedText: params.text })
+        return await this._resolveSwallowedDragSelection({ baseline, entry, osc52SeqBefore, replayedText: params.text })
       }
 
       const clipboardText = terminalSelectionUtil.toClipboardText({ raw: rawBufferText })
@@ -274,6 +284,22 @@ export class PtyService {
     return () => {
       listenerSets.exitCallbacks.delete(params.callback)
     }
+  }
+
+  // After a multi-click the pane app copies on its own and tmux has nothing to
+  // add: report that copy without touching the clipboard or tmux copy mode.
+  async readAppCopy(params: { instanceId: string; mode: TerminalMode }): Promise<string | null> {
+    const { instanceId, mode } = params
+    const entry = this._ptys.get(this._toKey({ instanceId, mode }))
+    const baseline = entry?.selectionBaseline ?? null
+
+    if (entry?.exitReason !== null || baseline === null) {
+      return null
+    }
+
+    await this._delay({ durationMs: APP_COPY_SETTLE_DELAY_MS })
+
+    return await this._resolveSwallowedDragSelection({ baseline, entry, osc52SeqBefore: baseline.osc52Seq })
   }
 
   resize(params: { cols: number; instanceId: string; mode: TerminalMode; rows: number }): void {
@@ -688,15 +714,32 @@ export class PtyService {
     }
   }
 
-  protected _resolveSwallowedDragSelection(params: {
+  protected async _isClipboardRewritten(params: { baseline: IPtySelectionBaseline | null }): Promise<boolean> {
+    const { baseline } = params
+
+    if (baseline === null) {
+      return false
+    }
+
+    const [changeCountBefore, changeCountAfter] = await Promise.all([
+      baseline.changeCount,
+      this._pasteboardUtil.getChangeCount(),
+    ])
+
+    return changeCountBefore !== null && changeCountAfter !== null && changeCountAfter !== changeCountBefore
+  }
+
+  protected async _resolveSwallowedDragSelection(params: {
     baseline: IPtySelectionBaseline | null
     entry: IPtyEntry
     osc52SeqBefore: number
     replayedText?: string
-  }): string | null {
+  }): Promise<string | null> {
+    const isClipboardRewritten = await this._isClipboardRewritten({ baseline: params.baseline })
     const resolution = terminalSelectionUtil.resolveSwallowedDragSelection({
       clipboardAfter: clipboard.readText(),
       clipboardBefore: params.baseline?.clipboardText ?? null,
+      isClipboardRewritten,
       osc52Changed: params.entry.osc52Seq > params.osc52SeqBefore,
       osc52Text: params.entry.lastOsc52Text,
       replayedText: params.replayedText,

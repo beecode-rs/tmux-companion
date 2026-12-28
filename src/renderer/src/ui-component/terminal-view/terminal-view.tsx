@@ -650,6 +650,20 @@ const sendGetScrollStateFrame = (params: { session: ITerminalSession }): void =>
   webSocket.send(JSON.stringify({ type: 'get-scroll-state' }))
 }
 
+const sendReadAppCopyFrame = (params: { session: ITerminalSession }): void => {
+  const { session } = params
+
+  if (session.mode !== 'tmux' || !session.scrollState.isMouseReportingActive) {
+    return
+  }
+
+  if (session.webSocket?.readyState !== WebSocket.OPEN) {
+    return
+  }
+
+  session.webSocket.send(JSON.stringify({ type: 'read-app-copy' }))
+}
+
 const sendResizeFrame = (params: { cols: number; rows: number; session: ITerminalSession }): void => {
   const webSocket = params.session.webSocket
 
@@ -1282,14 +1296,21 @@ export const TerminalView = (props: {
         evictSession({ sessionKey: evictionKey })
       })
 
+    // The replayed drag dispatches synthetic mouse events that bubble back into
+    // these listeners. Only real (trusted) input may drive them: a synthetic
+    // press would take a new clipboard baseline after the app already copied.
     const handleSelectionPressStart = (event: MouseEvent): void => {
-      if (event.button !== 0) {
+      if (!event.isTrusted || event.button !== 0) {
         return
       }
 
       // Snapshot the clipboard before the drag so copySelection can tell an
-      // app-made clean copy from the replayed cell grid.
-      sendSelectionStartFrame({ session })
+      // app-made clean copy from the replayed cell grid. The follow-up presses
+      // of a multi-click keep the snapshot of the first one.
+      if (event.detail <= 1) {
+        sendSelectionStartFrame({ session })
+      }
+
       clearA11ySelectionMirror({ session })
 
       // Plain presses bypass the (mouse-mode-disabled) selection service, so
@@ -1304,7 +1325,7 @@ export const TerminalView = (props: {
     const handleSelectionDragMove = (event: MouseEvent): void => {
       const pressPoint = selectionPressPointRef.current
 
-      if (pressPoint === null || isSelectionDragActiveRef.current) {
+      if (!event.isTrusted || pressPoint === null || isSelectionDragActiveRef.current) {
         return
       }
 
@@ -1317,13 +1338,25 @@ export const TerminalView = (props: {
     }
 
     const handleSelectionRelease = (event: MouseEvent): void => {
+      if (!event.isTrusted) {
+        return
+      }
+
       const hasSelectionDragEnded = isSelectionDragActiveRef.current
       const pressPoint = selectionPressPointRef.current
 
       selectionPressPointRef.current = null
       isSelectionDragActiveRef.current = false
 
-      if (event.button !== 0 || !hasSelectionDragEnded) {
+      if (event.button !== 0) {
+        return
+      }
+
+      if (!hasSelectionDragEnded) {
+        if (pressPoint !== null && event.detail > 1) {
+          sendReadAppCopyFrame({ session })
+        }
+
         return
       }
 
